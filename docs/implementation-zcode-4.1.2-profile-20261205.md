@@ -38,3 +38,23 @@
 - 客户端侧的 UTF-16 清洗、PDF 分页引用、PAT 相对 TTL 都是客户端行为，网关无需对应实现。
 - 子智能体 Flash 组合规则在客户端按内置供应商资格解析，走反代的自定义供应商不触发。
 - 未实现 OpenAI 文件输入（PDF/document）；这是独立产品能力，不由本次版本适配带动。
+
+## 发布与部署验证（2026-12-05）
+
+| 项 | 值 |
+| --- | --- |
+| tag | `v2.15.2-go` → `f2e06da062a107e67fd18a82efdc0f16a1fd47a9` |
+| 工作分支 CI | run 47460975313（14 job 全绿） |
+| release | run 47461569283（validate 14 job 全绿 + 5 二进制 + 镜像） |
+| 镜像 | `ghcr.io/fujunchao/zcode2api-plus:2.15.2-go` digest `sha256:e5fb21b9…c93ed` |
+| 部署前备份 | `/opt/1panel/apps/local/zcode2api/docker-compose.yml.bak_pre_2152_20261205_092918` |
+
+生产验证结果：容器 healthy；`/meta` = `{"version":"2.15.2-go"}`；启动横幅 `zcode2api-plus v2.15.2-go`；
+启动无版本未命中告警；默认 dry-run 为 `client_version=4.1.2` / `system_profile=3.19.1` / 三块指纹匹配；
+探针 glm-5.3-flash 与 GLM-5.4 均 200；经 new-api 渠道 4 的 glm-5.4 非流式与流式（45 个 data 事件，正常 `[DONE]`）均正常；
+重启后 3012/405 计数为 0；账号池 72/72 可用。
+
+回退：compose 镜像改回 `2.15.1-go` 后 `docker compose up -d`，或设 `ZCODE_CLIENT_VERSION=4.0.0`（3191 档案保留）。
+
+仍待观察：4.1.2 下的长流大响应、多轮工具往返、OpenAI Responses 入口与额度/领取等非模型端点。
+
