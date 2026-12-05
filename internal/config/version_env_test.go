@@ -15,11 +15,17 @@ import (
 func TestClientVersionEnvironmentOverrides(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, userAgent, wantVersion, wantUserAgent string
+		// 版本↔档案的成对关系：显式环境变量与默认值路径必须给出同一档案结论。
+		wantProfile, wantExact, wantEnvPath string
 	}{
-		{"defaults", "", "", "4.1.2", "ZCode/4.1.2"},
-		{"version_override", " 3.14.5 ", "", "3.14.5", "ZCode/3.14.5"},
-		{"user_agent_override", "", "synthetic-custom-ua", "4.1.2", "synthetic-custom-ua"},
-		{"both_overrides", "3.14.5", "synthetic-custom-ua", "3.14.5", "synthetic-custom-ua"},
+		{"defaults", "", "", "4.1.2", "ZCode/4.1.2", "3.19.1", "true", "true"},
+		// 显式设置成当前默认版本：验证「环境变量路径」与「默认值路径」得到同一结果，
+		// 也覆盖“部署用 .env 钉死版本”这一最常见形态。
+		{"explicit_current", "4.1.2", "", "4.1.2", "ZCode/4.1.2", "3.19.1", "true", "true"},
+		// 3.14.5 没有为它核验过文案，必须回落 legacy 且 exact=false（这正是告警依赖的信号）。
+		{"version_override", " 3.14.5 ", "", "3.14.5", "ZCode/3.14.5", "3.16.x", "false", "false"},
+		{"user_agent_override", "", "synthetic-custom-ua", "4.1.2", "synthetic-custom-ua", "3.19.1", "true", "true"},
+		{"both_overrides", "3.14.5", "synthetic-custom-ua", "3.14.5", "synthetic-custom-ua", "3.16.x", "false", "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -57,6 +63,10 @@ func TestClientVersionEnvironmentOverrides(t *testing.T) {
 				"user_agent":        tc.wantUserAgent,
 				"source_user_agent": tc.wantUserAgent,
 				"model_user_agent":  "ZCode/" + tc.wantVersion + " ai-sdk/provider-utils/4.0.27 runtime/node.js/24",
+				// 关键：档案必须「精确命中」，而不是静默回落 legacy。
+				"system_profile":       tc.wantProfile,
+				"system_profile_exact": tc.wantExact,
+				"env_reminder_path":    tc.wantEnvPath,
 			}
 			for name, value := range want {
 				if snapshot[name] != value {
@@ -73,12 +83,18 @@ func TestClientVersionEnvironmentHelper(t *testing.T) {
 		return
 	}
 	headers := ZcodeSourceHeaders()
+	profile, exact := ZcodeSystemProfileForExact(ZcodeClientVersion)
 	output, err := json.Marshal(map[string]string{
 		"version":           ZcodeClientVersion,
 		"source_version":    headers["X-ZCode-App-Version"],
 		"user_agent":        UserAgent,
 		"source_user_agent": headers["User-Agent"],
 		"model_user_agent":  ZcodeClientProfile().ModelUserAgent(),
+		// 版本↔档案的成对关系也必须走真实环境变量初始化验证：只改包级变量能绕过
+		// config 初始化，而默认值有可能被构建期常量替掉，两者都不能替代这条断言。
+		"system_profile":       string(profile),
+		"system_profile_exact": fmt.Sprintf("%t", exact),
+		"env_reminder_path":    fmt.Sprintf("%t", profile.UsesUserReminderEnvironment()),
 	})
 	if err != nil {
 		t.Fatal(err)

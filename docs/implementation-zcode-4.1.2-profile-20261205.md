@@ -2,7 +2,7 @@
 
 本文记录把伪装客户端身份从 ZCode 4.0.0 切到 4.1.2 的实际改动。逆向与真机证据见
 [复核结论](D:/augment-projects/zcode2api-plus/.local/zcode-v412-audit-20261204/recheck-verdict-20261205.md)
-与 [发版说明](v2.15.2-go.md)。
+与 [发版说明](releases/v2.15.2-go.md)。
 
 ## 改动清单
 

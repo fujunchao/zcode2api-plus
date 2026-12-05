@@ -437,3 +437,97 @@ func Test3191AliasFor412(t *testing.T) {
 		}
 	}
 }
+
+// Test412ExplicitVersionHeadBodyPairing 显式声明 4.1.2 时的头体联验。
+//
+// 缺口来源（2026-12-05 外部审核）：既有的 4.1.2 覆盖是通过 withSystemVersion 直接改包级
+// 变量，绕过了配置初始化；version_env_test 里的环境覆盖又只断言头与 UA、不碰 system。
+// 本用例把两半接起来：在「按 4.1.2 伪装」的状态下，联合断言
+//  1. system 档案精确命中 3191（不回落 legacy）；
+//  2. 三块 system 与 Desktop Context 的字节数/指纹；
+//  3. 缓存布局：block 0 无 cache_control，block 1/2 为 ephemeral；
+//  4. Environment / Desktop Context 走首轮 user 的 system-reminder；
+//  5. 出站来源头与模型 UA 里的版本段跟着 4.1.2。
+//
+// 真机对照（2026-12-05 生产容器 probe）：4.1.2 版本头 + 本档案文案 200；4.1.2 + legacy 文案
+// 405/3012；连 9.9.9（不存在的版本）+ 本档案文案也是 200，说明拒绝条件是文案指纹。
+func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
+	withSystemVersion(t, "4.1.2")
+	oldInject := config.UpstreamInjectEnvironment
+	config.UpstreamInjectEnvironment = false
+	t.Cleanup(func() { config.UpstreamInjectEnvironment = oldInject })
+
+	// 1) 档案精确命中 + 走 user 提醒分支
+	profile, exact := config.ZcodeSystemProfileForExact(config.ZcodeClientVersion)
+	if !exact || profile != config.ZcodeSystemProfile3191 {
+		t.Fatalf("4.1.2 档案 = (%q, %v)，期望 (%q, true)", profile, exact, config.ZcodeSystemProfile3191)
+	}
+	if !profile.UsesUserReminderEnvironment() {
+		t.Fatal("4.1.2 必须走「Environment 作为 user 提醒」的装配")
+	}
+
+	// 2) 三块 system 字节数与指纹
+	blocks := ZcodeSystemBlocks()
+	if len(blocks) != 3 {
+		t.Fatalf("4.1.2 静态 system 应为 3 块，实际 %d", len(blocks))
+	}
+	for i, tc := range []struct {
+		bytes int
+		sha16 string
+	}{
+		{35, "7779642ea44a4696"},
+		{1233, "aac4ba4cc7b555b3"},
+		{4564, "929856d5f112c283"},
+	} {
+		text := blockText(t, blocks, i)
+		if len(text) != tc.bytes || shortSHA16(text) != tc.sha16 {
+			t.Fatalf("4.1.2 第 %d 块 = %d B / %s，期望 %d B / %s", i, len(text), shortSHA16(text), tc.bytes, tc.sha16)
+		}
+	}
+	if desktop := zcodeDesktopContext(); shortSHA16(desktop) != "39a1e86c93452c01" {
+		t.Fatalf("4.1.2 Desktop Context = %d B / %s，期望 1,100 B / 39a1e86c93452c01", len(desktop), shortSHA16(desktop))
+	}
+
+	// 3) 缓存布局：block 0 无 cache_control，block 1/2 ephemeral
+	if _, ok := blocks[0].(map[string]any)["cache_control"]; ok {
+		t.Fatal("4.1.2 block 0 不得带 cache_control")
+	}
+	for i := 1; i < 3; i++ {
+		cache, _ := blocks[i].(map[string]any)["cache_control"].(map[string]any)
+		if cache["type"] != "ephemeral" {
+			t.Fatalf("4.1.2 第 %d 块 cache_control 应为 ephemeral，实际 %#v", i, cache)
+		}
+	}
+
+	// 4) Environment / Desktop Context 走首轮 user 的 system-reminder
+	body := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": "你好"},
+		},
+	}
+	InjectEnvironmentReminder(body, config.ZcodeClientProfile())
+	messages := body["messages"].([]any)
+	content, ok := messages[0].(map[string]any)["content"].([]any)
+	if !ok || len(content) != 2 {
+		t.Fatalf("4.1.2 首条 user content 应为两个块，实际 %#v", messages[0])
+	}
+	reminder, _ := content[0].(map[string]any)["text"].(string)
+	if !strings.HasPrefix(reminder, "<system-reminder>\n# Environment\n") {
+		t.Fatalf("4.1.2 环境提醒开头不符: %q", reminder[:min(80, len(reminder))])
+	}
+	if !strings.Contains(reminder, "# ZCode Desktop Context") {
+		t.Fatal("4.1.2 环境提醒缺少桌面上下文")
+	}
+	if text, _ := content[1].(map[string]any)["text"].(string); text != "你好" {
+		t.Fatalf("4.1.2 用户正文被改写: %q", text)
+	}
+
+	// 5) 来源头与模型 UA 的版本段
+	if got := config.ZcodeSourceHeaders()["X-ZCode-App-Version"]; got != "4.1.2" {
+		t.Fatalf("4.1.2 来源头版本 = %q，期望 4.1.2", got)
+	}
+	wantModelUA := "ZCode/4.1.2 ai-sdk/provider-utils/4.0.27 runtime/node.js/24"
+	if got := config.ZcodeClientProfile().ModelUserAgent(); got != wantModelUA {
+		t.Fatalf("4.1.2 模型 UA = %q，期望 %q", got, wantModelUA)
+	}
+}
