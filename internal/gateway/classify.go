@@ -365,8 +365,11 @@ var ModelNameMap = map[string]string{
 // 不可重试的 400。
 //
 // GLM-5.4 是 ZCode 4.0.0 之后由云端目录（runtime zcode-builtin revision 48）
-// 下发的标准 ID（大写）。上游同时接受小写写法，但统一映射到官方 ID 可避免
-// 请求头/正文/日志出现大小写混用。
+// 下发的标准 ID（大写）。4.1.2 的随包目录 revision 47 同样含该模型，并在客户端侧
+// 新增「主模型 GLM-5.4/5.3 + 内置子智能体默认 → GLM-5.3-Flash」的组合规则（该规则
+// 只在官方内置供应商下生效，走反代的自定义供应商不触发，网关继续按请求里的具体
+// model 路由）。上游同时接受小写写法，但统一映射到官方 ID 可避免请求头/正文/日志
+// 出现大小写混用。
 var AvailableModels = []string{"glm-5.3-flash", "GLM-5.3", "GLM-5.4"}
 
 var allowedModels = func() map[string]bool {

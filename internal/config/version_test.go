@@ -26,12 +26,12 @@ func TestClientVersionShape(t *testing.T) {
 	}
 }
 
-// 默认声明必须是「已核验 system 文案配对」的版本：4.0.0 复用 3191 档案
-// （2026-11-23 逆向核验：三块 system 35 / 1,233 / 4,564 B、Desktop Context 1,100 B
-// 与 3.19.1 逐字节相同；单账号真机探针 glm-5.3-flash 返回 200）；
-// 旧版本走环境变量回退，本断言只守默认值。
+// 默认声明必须是「已核验 system 文案配对」的版本：4.1.2 复用 3191 档案
+// （2026-12-05 独立重建核验：三块 system 35 / 1,233 / 4,564 B、Desktop Context
+// 1,100 B 与 4.0.0 逐字节相同；生产真机探针 4.1.2 版本头 + 3191 文案返回 200，
+// 而 4.1.2 + 回落 legacy 文案返回 405/3012）；旧版本走环境变量回退，本断言只守默认值。
 func TestDefaultClientVersionHasVerifiedPromptPair(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("ZCODE_CLIENT_VERSION")) == "" && ZcodeClientVersion != "4.0.0" {
+	if strings.TrimSpace(os.Getenv("ZCODE_CLIENT_VERSION")) == "" && ZcodeClientVersion != "4.1.2" {
 		t.Fatalf("默认客户端声明未同步: %q", ZcodeClientVersion)
 	}
 }

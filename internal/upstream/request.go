@@ -44,6 +44,10 @@ var zcodeSystem3180JSON []byte
 // 逐字节相同，故不新增 4000 JSON，只在 config.ZcodeSystemProfileForExact 里加
 // 精确别名；详见 docs/implementation-zcode-4.0.0-profile-20261123.md。
 //
+// 4.1.2（2026-12-05 独立重建核验）同样复用本档案：三块 system 与 Desktop Context
+// 与 4.0.0 逐字节相同，只在精确枚举里加别名；生产真机探针已证明「4.1.2 版本头 +
+// 本档案文案」返回 200，而回落 legacy 文案会 405/3012。详见 docs/releases/v2.15.2-go.md。
+//
 //go:embed zcode_system_3191.json
 var zcodeSystem3191JSON []byte
 

@@ -46,6 +46,14 @@ const (
 	// 逐字节相同（AST 白名单独立重建，非复制项目 JSON）；模型请求头、SDK 版本、
 	// 签名模块与随包模型目录也未变。4.0.0 的实质增量在客户端侧 OpenAI Responses
 	// 无状态回放，不触及本档案，因此**不复制**一份正文相同的 4000 JSON。
+	//
+	// 4.1.2（2026-12-05 独立重建核验）同样复用本档案：三块 system 35 / 1,233 /
+	// 4,564 B、Desktop Context 1,100 B 与 4.0.0 逐字节相同；模型 API 路径、域名、
+	// anthropic-version/beta、请求体字段、SDK 版本字面量均未变，协议侧只多一个
+	// 官方命令代理端点的 X-Zcode-Session-Id，另新增客户端侧 UTF-16 清洗、PDF
+	// 分页引用与 PAT 相对 TTL。生产真机探针（4.1.2 版本头 + 本档案文案）返回 200，
+	// 而 4.1.2 + 回落 legacy 文案返回 405/3012——上游判的是文案指纹，不是版本号，
+	// 所以这里必须登记精确别名，不能只升版本号。
 	ZcodeSystemProfile3191 ZcodeSystemProfile = "3.19.1"
 )
 
@@ -66,9 +74,11 @@ func ZcodeSystemProfileFor(version string) ZcodeSystemProfile {
 // 包括仍走 legacy 的 3.15.3 / 3.16.2 / 3.16.3——它们的档案同样经过核验。
 func ZcodeSystemProfileForExact(version string) (ZcodeSystemProfile, bool) {
 	switch strings.TrimSpace(version) {
-	case "3.19.1", "4.0.0":
+	case "3.19.1", "4.0.0", "4.1.2":
 		// 4.0.0 与 3.19.1 的默认 system 逐字节相同（2026-11-23 核验），共用 3191 档案；
-		// 仍按精确枚举登记，未知的 4.0.x 继续回落 legacy 并告警。
+		// 4.1.2（2026-12-05 独立重建核验）默认三块 35 / 1,233 / 4,564 B 与 Desktop
+		// Context 1,100 B 也与 4.0.0 逐字节相同，同样复用 3191。
+		// 仍按精确枚举登记，未知的 4.0.x / 4.1.x 继续回落 legacy 并告警。
 		return ZcodeSystemProfile3191, true
 	case "3.18.0", "3.18.2":
 		return ZcodeSystemProfile3180, true

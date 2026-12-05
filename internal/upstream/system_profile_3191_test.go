@@ -385,3 +385,55 @@ func Test3191AliasFor400(t *testing.T) {
 	}
 }
 
+// Test3191AliasFor412 锁死「4.1.2 复用 3191 档案」。
+//
+// 2026-12-05 独立重建核对：4.1.2 默认三块 system（35 / 1,233 / 4,564 B）与 Desktop
+// Context（1,100 B）与 4.0.0 逐字节相同；生产真机探针同时证明「4.1.2 版本头 + 3191
+// 文案」返回 200（含 GLM-5.4），而「4.1.2 + 回落 legacy 文案」返回 405/3012。
+// 即上游校验的是文案指纹而非版本号——所以漏登记别名不会让既有测试变红，
+// 只会在真实流量上表现为全量 405，必须在这里显式钉死。
+//
+// 相邻的 4.1.0 / 4.1.1 / 4.1.3 没有核验过文案，继续回落 legacy 并告警。
+func Test3191AliasFor412(t *testing.T) {
+	profile, exact := config.ZcodeSystemProfileForExact("4.1.2")
+	if !exact || profile != config.ZcodeSystemProfile3191 {
+		t.Fatalf("4.1.2 映射 = (%q, %v)，期望 (%q, true)", profile, exact, config.ZcodeSystemProfile3191)
+	}
+	if !profile.UsesUserReminderEnvironment() {
+		t.Fatal("4.1.2 必须走「Environment 作为 user 提醒」的装配")
+	}
+	for _, version := range []string{"4.1", "4.1.0", "4.1.1", "4.1.2.1", "4.1.3", "4.1.20"} {
+		if p, ok := config.ZcodeSystemProfileForExact(version); ok || p != config.ZcodeSystemProfileLegacy {
+			t.Fatalf("%s 应回落 legacy 且 exact=false，实际 (%q, %v)", version, p, ok)
+		}
+	}
+
+	withSystemVersion(t, "4.0.0")
+	wantBlocks := ZcodeSystemBlocks()
+	wantDesktop := zcodeDesktopContext()
+
+	withSystemVersion(t, "4.1.2")
+	gotBlocks := ZcodeSystemBlocks()
+	if !reflect.DeepEqual(gotBlocks, wantBlocks) {
+		t.Fatal("4.1.2 与 4.0.0 的静态 system 块应逐字节相同")
+	}
+	if desktop := zcodeDesktopContext(); desktop != wantDesktop {
+		t.Fatalf("4.1.2 桌面上下文与 4.0.0 不一致：%d B vs %d B", len(desktop), len(wantDesktop))
+	}
+	if len(gotBlocks) != 3 {
+		t.Fatalf("4.1.2 静态 system 应为 3 块，实际 %d", len(gotBlocks))
+	}
+	for i, tc := range []struct {
+		bytes int
+		sha16 string
+	}{
+		{35, "7779642ea44a4696"},
+		{1233, "aac4ba4cc7b555b3"},
+		{4564, "929856d5f112c283"},
+	} {
+		text := blockText(t, gotBlocks, i)
+		if len(text) != tc.bytes || shortSHA16(text) != tc.sha16 {
+			t.Fatalf("4.1.2 第 %d 块 = %d B / %s，期望 %d B / %s", i, len(text), shortSHA16(text), tc.bytes, tc.sha16)
+		}
+	}
+}
