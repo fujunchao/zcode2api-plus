@@ -16,6 +16,13 @@ import (
 	"zcode2api/internal/proxy"
 )
 
+// probeTimeout 单条代理探针的整体超时（context 与响应头超时共用同一值）。
+//
+// 2026-12-12 对同一批 46 条候选线路实测：6s 只有 17 条可达，10s 有 27 条可达，
+// 说明 6s 会把「慢但可用」的线路判死。下游订阅任务 budget_seconds=180、
+// concurrency=4、candidates=15，按 10s 算最坏 15/4*10=37.5s，预算放得下。
+const probeTimeout = 10 * time.Second
+
 func readLimited(body io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
@@ -139,9 +146,9 @@ func TargetSupported() bool {
 func probe(ctx context.Context, candidate Candidate) Detail {
 	start := time.Now()
 	result := Detail{Key: candidate.Key, Endpoint: candidate.URL}
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	transport, err := proxy.NewTransport(candidate.URL, 6*time.Second)
+	transport, err := proxy.NewTransport(candidate.URL, probeTimeout)
 	if err != nil {
 		result.Reason = "代理传输构造失败"
 		return result
@@ -173,21 +180,55 @@ func probeConfig(ctx context.Context, client *http.Client, target string) (bool,
 	if err != nil {
 		return false, err.Error()
 	}
+	// 两种 providers 形态并存，用 json.RawMessage 保留原始内容，避免强类型把
+	// 「缺失」「null」「空数组」混成同一个零值：
+	//   - 旧形态（≤2.15.2）：data.providers = [{"id":"bigmodel"}]
+	//   - 新形态（上游 2026-12-11 起）：data.configs.providers = ["bigmodel","z-ai"]
 	var payload struct {
 		Code *int `json:"code"`
 		Data struct {
-			Providers []struct {
-				ID string `json:"id"`
-			} `json:"providers"`
+			Providers json.RawMessage `json:"providers"`
+			Configs   struct {
+				Providers json.RawMessage `json:"providers"`
+			} `json:"configs"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &payload) != nil || payload.Code == nil || *payload.Code != 0 {
 		return false, "配置响应不符合契约"
 	}
-	for _, p := range payload.Data.Providers {
-		if strings.TrimSpace(p.ID) != "" {
-			return true, "配置入口复检通过，未验证模型业务"
-		}
+	// 新形态优先；旧形态保留为兼容回退，两者都空才算缺少 providers。
+	if hasProvider(payload.Data.Configs.Providers) || hasProvider(payload.Data.Providers) {
+		return true, "配置入口复检通过，未验证模型业务"
 	}
 	return false, "配置响应缺少 providers"
+}
+
+// hasProvider 判断 providers 字段里是否至少有一个有效 provider。
+// 新形态是字符串数组（["bigmodel","z-ai"]），旧形态是对象数组（[{"id":"bigmodel"}]），
+// 两种元素形态都认；字段缺失、null、空数组、全空白元素一律视为没有。
+func hasProvider(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) == nil {
+		for _, name := range names {
+			if strings.TrimSpace(name) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	var items []struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &items) != nil {
+		return false
+	}
+	for _, item := range items {
+		if strings.TrimSpace(item.ID) != "" {
+			return true
+		}
+	}
+	return false
 }

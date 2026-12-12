@@ -3,7 +3,6 @@ package proxysub
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,20 +73,35 @@ func TestSubscriptionPublicEndpoints(t *testing.T) {
 
 func TestSubscriptionConfigProbe(t *testing.T) {
 	for _, tc := range []struct {
+		name   string
 		status int
 		body   string
 		ok     bool
 	}{
-		{200, `{"code":0,"data":{"providers":[{"id":"bigmodel"}]}}`, true},
-		{200, `{"data":{"providers":[{"id":"bigmodel"}]}}`, false},
-		{200, `{"code":0,"data":{"providers":[]}}`, false},
-		{200, `<html>providers</html>`, false},
-		{405, `{"code":3012,"msg":"unusual activity"}`, false},
-		{401, `{"code":0}`, false},
-		{500, `{"code":0,"data":{"providers":[{"id":"bigmodel"}]}}`, false},
-		{200, strings.Repeat("x", 65537), false},
+		// 旧形态（data.providers 对象数组）必须继续成立。
+		{"旧形态-providers 对象数组", 200, `{"code":0,"data":{"providers":[{"id":"bigmodel"}]}}`, true},
+		{"旧形态-缺 code", 200, `{"data":{"providers":[{"id":"bigmodel"}]}}`, false},
+		{"旧形态-空数组", 200, `{"code":0,"data":{"providers":[]}}`, false},
+		{"旧形态-空 id", 200, `{"code":0,"data":{"providers":[{"id":""}]}}`, false},
+		// 新形态（data.configs.providers 字符串数组），2026-12-11 起上游的真实返回。
+		{"新形态-configs 字符串数组", 200, `{"code":0,"msg":"","data":{"configs":{"providers":["bigmodel","z-ai"]}}}`, true},
+		{"新形态-与旧字段同时存在", 200, `{"code":0,"data":{"configs":{"providers":["bigmodel","z-ai"]},"providers":[{"id":"legacy"}]}}`, true},
+		{"新形态-全空白字符串", 200, `{"code":0,"data":{"configs":{"providers":["","  "]}}}`, false},
+		{"新形态-code 非 0", 200, `{"code":3012,"data":{"configs":{"providers":["bigmodel"]}}}`, false},
+		// 回退：configs 侧没有有效 provider 时仍认旧字段。
+		{"回退-configs 空数组-旧字段有值", 200, `{"code":0,"data":{"configs":{"providers":[]},"providers":[{"id":"legacy"}]}}`, true},
+		{"回退-configs 缺 providers-旧字段有值", 200, `{"code":0,"data":{"configs":{"theme":"dark"},"providers":[{"id":"legacy"}]}}`, true},
+		{"两者都空", 200, `{"code":0,"data":{"configs":{"providers":[]},"providers":[]}}`, false},
+		{"configs 缺 providers", 200, `{"code":0,"data":{"configs":{"theme":"dark"}}}`, false},
+		{"configs-providers 为 null", 200, `{"code":0,"data":{"configs":{"providers":null}}}`, false},
+		// 结构性拒绝与旧的边界用例。
+		{"非 JSON", 200, `<html>providers</html>`, false},
+		{"405", 405, `{"code":3012,"msg":"unusual activity"}`, false},
+		{"401", 401, `{"code":0}`, false},
+		{"500", 500, `{"code":0,"data":{"providers":[{"id":"bigmodel"}]}}`, false},
+		{"超长响应", 200, strings.Repeat("x", 65537), false},
 	} {
-		t.Run(fmt.Sprint(tc.status, "-", len(tc.body)), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "" || r.Header.Get("X-Api-Key") != "" || r.Method != "GET" {
 					t.Error("探测不应携带凭据")
