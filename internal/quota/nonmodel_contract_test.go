@@ -13,6 +13,10 @@ import (
 )
 
 func TestQuotaNativeHTTPContract(t *testing.T) {
+	oldVersion, oldUA := config.ZcodeClientVersion, config.UserAgent
+	config.ZcodeClientVersion, config.UserAgent = "4.2.0", "ZCode/4.2.0"
+	t.Cleanup(func() { config.ZcodeClientVersion, config.UserAgent = oldVersion, oldUA })
+
 	for _, mode := range []string{"jwt", "api_key"} {
 		t.Run(mode, func(t *testing.T) {
 			svc, st, _ := setup(t)

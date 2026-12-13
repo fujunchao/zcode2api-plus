@@ -438,6 +438,36 @@ func Test3191AliasFor412(t *testing.T) {
 	}
 }
 
+// Test3191AliasFor420 锁定 4.2.0 的精确档案映射与 4.1.2 的静态文案一致性。
+// 该用例只验证本地适配，不代表已通过真实上游请求。
+func Test3191AliasFor420(t *testing.T) {
+	profile, exact := config.ZcodeSystemProfileForExact("4.2.0")
+	if !exact || profile != config.ZcodeSystemProfile3191 || !profile.UsesUserReminderEnvironment() {
+		t.Fatalf("4.2.0 档案 = (%q, %v)，期望 3191 精确命中", profile, exact)
+	}
+	for _, version := range []string{"4.2", "4.20", "4.2.1", "4.2.0.1"} {
+		if got, ok := config.ZcodeSystemProfileForExact(version); ok || got != config.ZcodeSystemProfileLegacy {
+			t.Fatalf("未经核验的近似版本 %s 应回落 legacy，实际 (%q, %v)", version, got, ok)
+		}
+	}
+	withSystemVersion(t, "4.1.2")
+	wantBlocks := ZcodeSystemBlocks()
+	wantDesktop := zcodeDesktopContext()
+	withSystemVersion(t, "4.2.0")
+	if got := ZcodeSystemBlocks(); !reflect.DeepEqual(got, wantBlocks) {
+		t.Fatal("4.2.0 system 应与已核验的 4.1.2 静态文案逐字节相同")
+	}
+	if got := zcodeDesktopContext(); got != wantDesktop {
+		t.Fatal("4.2.0 桌面上下文应与 4.1.2 逐字节相同")
+	}
+	if got := config.ZcodeSourceHeaders()["X-ZCode-App-Version"]; got != "4.2.0" {
+		t.Fatalf("4.2.0 非模型来源头版本 = %q", got)
+	}
+	if got, want := config.ZcodeClientProfile().ModelUserAgent(), "ZCode/4.2.0 ai-sdk/provider-utils/4.0.27 runtime/node.js/24"; got != want {
+		t.Fatalf("4.2.0 模型 UA = %q，期望 %q", got, want)
+	}
+}
+
 // Test412ExplicitVersionHeadBodyPairing 显式声明 4.1.2 时的头体联验。
 //
 // 缺口来源（2026-12-05 外部审核）：既有的 4.1.2 覆盖是通过 withSystemVersion 直接改包级
@@ -452,7 +482,16 @@ func Test3191AliasFor412(t *testing.T) {
 // 真机对照（2026-12-05 生产容器 probe）：4.1.2 版本头 + 本档案文案 200；4.1.2 + legacy 文案
 // 405/3012；连 9.9.9（不存在的版本）+ 本档案文案也是 200，说明拒绝条件是文案指纹。
 func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
-	withSystemVersion(t, "4.1.2")
+	assert3191ExplicitVersionHeadBodyPairing(t, "4.1.2")
+}
+
+func Test420ExplicitVersionHeadBodyPairing(t *testing.T) {
+	assert3191ExplicitVersionHeadBodyPairing(t, "4.2.0")
+}
+
+func assert3191ExplicitVersionHeadBodyPairing(t *testing.T, version string) {
+	t.Helper()
+	withSystemVersion(t, version)
 	oldInject := config.UpstreamInjectEnvironment
 	config.UpstreamInjectEnvironment = false
 	t.Cleanup(func() { config.UpstreamInjectEnvironment = oldInject })
@@ -460,16 +499,16 @@ func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
 	// 1) 档案精确命中 + 走 user 提醒分支
 	profile, exact := config.ZcodeSystemProfileForExact(config.ZcodeClientVersion)
 	if !exact || profile != config.ZcodeSystemProfile3191 {
-		t.Fatalf("4.1.2 档案 = (%q, %v)，期望 (%q, true)", profile, exact, config.ZcodeSystemProfile3191)
+		t.Fatalf("%s 档案 = (%q, %v)，期望 (%q, true)", version, profile, exact, config.ZcodeSystemProfile3191)
 	}
 	if !profile.UsesUserReminderEnvironment() {
-		t.Fatal("4.1.2 必须走「Environment 作为 user 提醒」的装配")
+		t.Fatalf("%s 必须走「Environment 作为 user 提醒」的装配", version)
 	}
 
 	// 2) 三块 system 字节数与指纹
 	blocks := ZcodeSystemBlocks()
 	if len(blocks) != 3 {
-		t.Fatalf("4.1.2 静态 system 应为 3 块，实际 %d", len(blocks))
+		t.Fatalf("%s 静态 system 应为 3 块，实际 %d", version, len(blocks))
 	}
 	for i, tc := range []struct {
 		bytes int
@@ -481,21 +520,21 @@ func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
 	} {
 		text := blockText(t, blocks, i)
 		if len(text) != tc.bytes || shortSHA16(text) != tc.sha16 {
-			t.Fatalf("4.1.2 第 %d 块 = %d B / %s，期望 %d B / %s", i, len(text), shortSHA16(text), tc.bytes, tc.sha16)
+			t.Fatalf("%s 第 %d 块 = %d B / %s，期望 %d B / %s", version, i, len(text), shortSHA16(text), tc.bytes, tc.sha16)
 		}
 	}
 	if desktop := zcodeDesktopContext(); shortSHA16(desktop) != "39a1e86c93452c01" {
-		t.Fatalf("4.1.2 Desktop Context = %d B / %s，期望 1,100 B / 39a1e86c93452c01", len(desktop), shortSHA16(desktop))
+		t.Fatalf("%s Desktop Context = %d B / %s，期望 1,100 B / 39a1e86c93452c01", version, len(desktop), shortSHA16(desktop))
 	}
 
 	// 3) 缓存布局：block 0 无 cache_control，block 1/2 ephemeral
 	if _, ok := blocks[0].(map[string]any)["cache_control"]; ok {
-		t.Fatal("4.1.2 block 0 不得带 cache_control")
+		t.Fatalf("%s block 0 不得带 cache_control", version)
 	}
 	for i := 1; i < 3; i++ {
 		cache, _ := blocks[i].(map[string]any)["cache_control"].(map[string]any)
 		if cache["type"] != "ephemeral" {
-			t.Fatalf("4.1.2 第 %d 块 cache_control 应为 ephemeral，实际 %#v", i, cache)
+			t.Fatalf("%s 第 %d 块 cache_control 应为 ephemeral，实际 %#v", version, i, cache)
 		}
 	}
 
@@ -509,25 +548,25 @@ func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
 	messages := body["messages"].([]any)
 	content, ok := messages[0].(map[string]any)["content"].([]any)
 	if !ok || len(content) != 2 {
-		t.Fatalf("4.1.2 首条 user content 应为两个块，实际 %#v", messages[0])
+		t.Fatalf("%s 首条 user content 应为两个块，实际 %#v", version, messages[0])
 	}
 	reminder, _ := content[0].(map[string]any)["text"].(string)
 	if !strings.HasPrefix(reminder, "<system-reminder>\n# Environment\n") {
-		t.Fatalf("4.1.2 环境提醒开头不符: %q", reminder[:min(80, len(reminder))])
+		t.Fatalf("%s 环境提醒开头不符: %q", version, reminder[:min(80, len(reminder))])
 	}
 	if !strings.Contains(reminder, "# ZCode Desktop Context") {
-		t.Fatal("4.1.2 环境提醒缺少桌面上下文")
+		t.Fatalf("%s 环境提醒缺少桌面上下文", version)
 	}
 	if text, _ := content[1].(map[string]any)["text"].(string); text != "你好" {
-		t.Fatalf("4.1.2 用户正文被改写: %q", text)
+		t.Fatalf("%s 用户正文被改写: %q", version, text)
 	}
 
 	// 5) 来源头与模型 UA 的版本段
-	if got := config.ZcodeSourceHeaders()["X-ZCode-App-Version"]; got != "4.1.2" {
-		t.Fatalf("4.1.2 来源头版本 = %q，期望 4.1.2", got)
+	if got := config.ZcodeSourceHeaders()["X-ZCode-App-Version"]; got != version {
+		t.Fatalf("%s 来源头版本 = %q，期望 %s", version, got, version)
 	}
-	wantModelUA := "ZCode/4.1.2 ai-sdk/provider-utils/4.0.27 runtime/node.js/24"
+	wantModelUA := "ZCode/" + version + " ai-sdk/provider-utils/4.0.27 runtime/node.js/24"
 	if got := config.ZcodeClientProfile().ModelUserAgent(); got != wantModelUA {
-		t.Fatalf("4.1.2 模型 UA = %q，期望 %q", got, wantModelUA)
+		t.Fatalf("%s 模型 UA = %q，期望 %q", version, got, wantModelUA)
 	}
 }

@@ -78,13 +78,13 @@ func TestValidateProbeResponseRequiresCompleteAssistantAnswer(t *testing.T) {
 		{name: "valid", code: http.StatusOK, body: probeMessageBody(``), want: ""},
 		{name: "business_zero_is_not_failure", code: http.StatusOK, body: probeMessageBody(`,"code":0`), want: ""},
 		{name: "business_error", code: http.StatusOK, body: []byte(`{"code":3012,"message":"rejected"}`), want: "业务错误"},
-		{name: "error_object_without_code", code: http.StatusOK, body: []byte(`{"error":{"type":"upstream_error","message":"failed"}}`), want: "error"},
+		{name: "error_object_without_code", code: http.StatusOK, body: []byte(`{"error":{"type":"upstream_error","message":"failed"}}`), want: "错误对象"},
 		{name: "empty_body", code: http.StatusOK, body: nil, want: "JSON"},
 		{name: "html", code: http.StatusOK, body: []byte(`<html>bad</html>`), want: "JSON"},
 		{name: "truncated_json", code: http.StatusOK, body: []byte(`{"type":"message","role":"assistant"`), want: "JSON"},
 		{name: "trailing_json", code: http.StatusOK, body: append(probeMessageBody(``), []byte(` {"extra":true}`)...), want: "单个"},
-		{name: "redirect", code: http.StatusFound, body: probeMessageBody(``), want: "HTTP 200"},
-		{name: "server_error", code: http.StatusBadGateway, body: probeMessageBody(``), want: "HTTP 200"},
+		{name: "redirect", code: http.StatusFound, body: probeMessageBody(``), want: "HTTP 状态"},
+		{name: "server_error", code: http.StatusBadGateway, body: probeMessageBody(``), want: "HTTP 状态"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

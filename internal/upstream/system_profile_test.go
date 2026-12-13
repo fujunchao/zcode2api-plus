@@ -89,6 +89,14 @@ func TestZcodeSystemProfileFollowsClientVersion(t *testing.T) {
 			"You are an agent working with the user toward their goals",
 			1233, "aac4ba4cc7b555b3",
 		},
+		{
+			// 4.2.0 样本的 system 指纹与 4.1.2 相同，显式版本继续复用 3191；
+			// 真实上游仍由隔离请求验证，本用例只锁定本地版本↔档案配对。
+			"4.2.0", "3.19.1",
+			"You are ZCode, an interactive agent",
+			"You are an agent working with the user toward their goals",
+			1233, "aac4ba4cc7b555b3",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.version, func(t *testing.T) {

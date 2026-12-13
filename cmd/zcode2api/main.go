@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -160,6 +161,7 @@ func serve() int {
 	admin.Subscription.Start()
 
 	printBanner(st)
+	printClientConfigSummary()
 
 	srv := newServer(addr, mux)
 	// 收到信号时共享 ctx 立即取消后台网络；HTTP 完成后在同一剩余预算内收尾。
@@ -209,9 +211,13 @@ func printBanner(st *store.Store) {
 	// 版本与 system 文案必须成对：默认值走精确映射表，未命中时显式告警，
 	// 避免「新版本号 + 旧文案」静默出站（3.17.1 事故形态，见 docs/analysis-zcode-3.17.1-405-incident-20261101.md）。
 	if _, exact := config.ZcodeSystemProfileForExact(config.ZcodeClientVersion); !exact {
+		version, valid := safeClientVersionDisplay(config.ZcodeClientVersion)
+		if !valid {
+			version = "invalid"
+		}
 		lines = append(lines, fmt.Sprintf(
 			"%s⚠ 客户端版本 %s 没有精确 system 文案档案，已回落 legacy；与上游校验口径不符会 405/3012%s",
-			web.Yellow, config.ZcodeClientVersion, web.Reset))
+			web.Yellow, version, web.Reset))
 	}
 	if st.GeneratedAdminKey != "" {
 		lines = append(lines, fmt.Sprintf(
@@ -224,6 +230,43 @@ func printBanner(st *store.Store) {
 			web.Dim, web.Reset, web.Yellow, st.GeneratedGatewayKey, web.Reset, web.Dim, web.Reset))
 	}
 	web.Banner(lines...)
+}
+
+// printClientConfigSummary 单独输出脱敏客户端版本摘要，不与密钥横幅混排。
+func printClientConfigSummary() {
+	version, valid := safeClientVersionDisplay(config.ZcodeClientVersion)
+	profile, exact := config.ZcodeSystemProfileForExact(config.ZcodeClientVersion)
+	status := "valid"
+	if !valid {
+		version, status = "invalid", "invalid"
+	}
+	userAgentOverride := strings.TrimSpace(os.Getenv("UPSTREAM_USER_AGENT")) != ""
+	web.Ok("main", fmt.Sprintf(
+		"客户端配置 version=%s version_status=%s system_profile=%s system_profile_exact=%t upstream_user_agent_override=%t",
+		version, status, profile, exact, userAgentOverride))
+}
+
+// safeClientVersionDisplay 仅允许数字版本段进入日志，防止环境变量注入多行或控制字符。
+func safeClientVersionDisplay(version string) (string, bool) {
+	version = strings.TrimSpace(version)
+	if len(version) == 0 || len(version) > 32 {
+		return "", false
+	}
+	parts := strings.Split(version, ".")
+	if len(parts) < 2 {
+		return "", false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return "", false
+		}
+		for _, char := range part {
+			if char < '0' || char > '9' {
+				return "", false
+			}
+		}
+	}
+	return version, true
 }
 
 // displayHost 横幅展示用主机：通配地址在浏览器中不可直接访问，显示 127.0.0.1

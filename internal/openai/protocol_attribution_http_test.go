@@ -186,6 +186,30 @@ func TestProtocolFallbackAndAttributionAcrossFourEntrypoints(t *testing.T) {
 	}
 }
 
+func TestExplicit420AcrossFourEntrypoints(t *testing.T) {
+	oldVersion, oldUA := config.ZcodeClientVersion, config.UserAgent
+	config.ZcodeClientVersion, config.UserAgent = "4.2.0", "ZCode/4.2.0"
+	t.Cleanup(func() { config.ZcodeClientVersion, config.UserAgent = oldVersion, oldUA })
+
+	for _, path := range attributionPaths {
+		t.Run(path, func(t *testing.T) {
+			f := newAttributionProtocolFixture(t)
+			body := attributionProtocolBody(path, "GLM-5.4", "default")
+			call := postAttributionProtocol(t, f, path, body, nil)
+			if got := call.Header.Get("X-ZCode-App-Version"); got != "4.2.0" {
+				t.Fatalf("4.2.0 来源头未贯穿入口: %q", got)
+			}
+			if got, want := call.Header.Get("User-Agent"), "ZCode/4.2.0 ai-sdk/provider-utils/4.0.27 runtime/node.js/24"; got != want {
+				t.Fatalf("4.2.0 模型 UA = %q，期望 %q", got, want)
+			}
+			if call.Body["model"] != "GLM-5.4" {
+				t.Fatalf("GLM-5.4 请求模型被改写: %v", call.Body["model"])
+			}
+			assertProtocolSystem(t, path, "default", body, call)
+		})
+	}
+}
+
 func assertProtocolSystem(t *testing.T, path, kind string, input map[string]any, call upstreamBody) {
 	t.Helper()
 	system := call.Body["system"]

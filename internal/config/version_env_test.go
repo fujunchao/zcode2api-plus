@@ -22,6 +22,7 @@ func TestClientVersionEnvironmentOverrides(t *testing.T) {
 		// 显式设置成当前默认版本：验证「环境变量路径」与「默认值路径」得到同一结果，
 		// 也覆盖“部署用 .env 钉死版本”这一最常见形态。
 		{"explicit_current", "4.1.2", "", "4.1.2", "ZCode/4.1.2", "3.19.1", "true", "true"},
+		{"explicit_420", "4.2.0", "", "4.2.0", "ZCode/4.2.0", "3.19.1", "true", "true"},
 		// 3.14.5 没有为它核验过文案，必须回落 legacy 且 exact=false（这正是告警依赖的信号）。
 		{"version_override", " 3.14.5 ", "", "3.14.5", "ZCode/3.14.5", "3.16.x", "false", "false"},
 		{"user_agent_override", "", "synthetic-custom-ua", "4.1.2", "synthetic-custom-ua", "3.19.1", "true", "true"},

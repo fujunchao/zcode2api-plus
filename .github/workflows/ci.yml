@@ -51,6 +51,11 @@ on:
         type: boolean
         required: false
         default: false
+      export_candidate_image:
+        description: "完整 CI 全绿后，导出仅供 154 隔离验证的 linux/amd64 镜像归档"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -323,9 +328,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Compose context override
+      - name: Validate Compose client-version defaults and overrides
         run: |
           docker compose config --quiet
+          unset ZCODE_CLIENT_VERSION
+          docker compose config --format json > "$RUNNER_TEMP/compose-version-default.json"
+          ZCODE_CLIENT_VERSION=4.2.0 docker compose config --format json > "$RUNNER_TEMP/compose-version-420.json"
+          ZCODE_CLIENT_VERSION=4.1.2 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback.json"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          cases = {
+              "compose-version-default.json": "4.1.2",
+              "compose-version-420.json": "4.2.0",
+              "compose-version-rollback.json": "4.1.2",
+          }
+          for name, expected in cases.items():
+              config = json.loads((root / name).read_text())
+              actual = config["services"]["zcode2api"]["environment"]["ZCODE_CLIENT_VERSION"]
+              assert actual == expected, f"{name}: {actual!r} != {expected!r}"
+          PY
           ZCODE_PRESERVE_CLIENT_CONTEXT=false docker compose config --format json > "$RUNNER_TEMP/compose-context.json"
           python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c["services"]["zcode2api"]["environment"]["ZCODE_PRESERVE_CLIENT_CONTEXT"] == "false"' "$RUNNER_TEMP/compose-context.json"
 
@@ -341,3 +363,68 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # 仅手动触发、可信 codex 工作分支、完整 CI 全绿后导出短期隔离候选镜像。
+  # 不推送镜像仓库、不创建标签；归档与元数据都绑定当前 workflow SHA。
+  candidate-image:
+    if: ${{ inputs.export_candidate_image == true && github.event_name == 'workflow_dispatch' && github.repository == 'fujunchao/zcode2api-plus' && startsWith(github.ref, 'refs/heads/codex/') }}
+    needs:
+      - workflows
+      - frontend
+      - test
+      - test-race
+      - test-repeat
+      - sdk-compat
+      - newapi-compat
+      - windows-proxy-journal
+      - cross-build
+      - docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Export isolated linux/amd64 candidate image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          tags: zcode2api-candidate:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/zcode2api-candidate.tar
+          provenance: false
+          cache-from: type=gha
+
+      - name: Verify archive and record immutable metadata
+        env:
+          IMAGE_TAG: zcode2api-candidate:${{ github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          docker load --input "$RUNNER_TEMP/zcode2api-candidate.tar"
+          image_id="$(docker image inspect "$IMAGE_TAG" --format '{{.Id}}')"
+          archive_sha256="$(sha256sum "$RUNNER_TEMP/zcode2api-candidate.tar" | cut -d' ' -f1)"
+          python3 - "$RUNNER_TEMP/zcode2api-candidate.json" "$SOURCE_SHA" "$image_id" "$archive_sha256" <<'PY'
+          import json, pathlib, sys
+          output, source_sha, image_id, archive_sha256 = sys.argv[1:]
+          metadata = {
+              "source_sha": source_sha,
+              "platform": "linux/amd64",
+              "image_tag": f"zcode2api-candidate:{source_sha}",
+              "image_id": image_id,
+              "archive_sha256": archive_sha256,
+          }
+          pathlib.Path(output).write_text(json.dumps(metadata, sort_keys=True) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zcode2api-candidate-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/zcode2api-candidate.tar
+            ${{ runner.temp }}/zcode2api-candidate.json
+          if-no-files-found: error
+          retention-days: 3
