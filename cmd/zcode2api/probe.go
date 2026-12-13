@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,7 +36,10 @@ import (
 	"zcode2api/internal/upstream"
 )
 
-const probeResponseLimit = 4096
+const (
+	probeResponseLimit        = 1 << 20
+	probeResponsePreviewLimit = 4096
+)
 
 type probeOptions struct {
 	Model      string
@@ -68,16 +70,12 @@ type probeReport struct {
 	SystemDynamicSHA  string `json:"system_dynamic_sha16,omitempty"`
 	SystemBlocks      int    `json:"system_blocks"`
 	SystemSource      string `json:"system_source"`
-	Account           string `json:"account"`
-	AccountName       string `json:"account_name"`
 	DeviceMidSrc      string `json:"device_mid_source"`
 	Egress            string `json:"egress"`
 	Model             string `json:"model"`
 	Upstream          string `json:"upstream"`
 	HTTPStatus        int    `json:"http_status"`
 	BusinessCode      string `json:"business_code,omitempty"`
-	Message           string `json:"message,omitempty"`
-	BodyPrefix        string `json:"body_prefix,omitempty"`
 	ElapsedMS         int64  `json:"elapsed_ms"`
 	Error             string `json:"error,omitempty"`
 }
@@ -323,8 +321,6 @@ func probeSend(picked *probeCandidate, summary upstream.ZcodeSystemProfileSummar
 		SystemDynamicSHA:  summary.DynamicSHA16,
 		SystemBlocks:      summary.Blocks,
 		SystemSource:      "builtin",
-		Account:           picked.ID,
-		AccountName:       picked.Name,
 		Model:             opt.Model,
 	}
 	if picked.acc == nil {
@@ -355,7 +351,7 @@ func probeSend(picked *probeCandidate, summary upstream.ZcodeSystemProfileSummar
 			return report
 		}
 		body["system"] = blocks
-		report.SystemSource = "file:" + opt.SystemFile
+		report.SystemSource = "custom"
 	}
 	attr := upstream.NewAttribution(nil, "")
 	deviceMid, deviceSrc := probeDeviceMid(picked.acc)
@@ -366,13 +362,17 @@ func probeSend(picked *probeCandidate, summary upstream.ZcodeSystemProfileSummar
 		report.Error = "构造请求失败: " + err.Error()
 		return report
 	}
-	report.Upstream = built.URL
+	report.Upstream = "zcode_configured_upstream"
 	payload, err := json.Marshal(body)
 	if err != nil {
 		report.Error = "序列化请求体失败: " + err.Error()
 		return report
 	}
-	transport, egress := probeTransport(picked.acc, opt.Timeout)
+	transport, egress, transportErr := probeTransport(picked.acc, opt.Timeout)
+	if transportErr != nil {
+		report.Error = "账号代理配置无效"
+		return report
+	}
 	report.Egress = egress
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
@@ -384,20 +384,36 @@ func probeSend(picked *probeCandidate, summary upstream.ZcodeSystemProfileSummar
 	for key, value := range built.Headers {
 		req.Header.Set(key, value)
 	}
-	client := &http.Client{Transport: transport, Timeout: opt.Timeout}
+	client := newProbeHTTPClient(transport, opt.Timeout)
 	started := time.Now()
 	resp, err := client.Do(req)
 	report.ElapsedMS = time.Since(started).Milliseconds()
 	if err != nil {
-		report.Error = "发送失败: " + err.Error()
+		report.Error = "发送失败（网络或超时错误）"
 		return report
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, probeResponseLimit))
 	report.HTTPStatus = resp.StatusCode
-	report.BodyPrefix = strings.TrimSpace(string(raw))
-	report.BusinessCode, report.Message = probeBusinessCode(raw)
-	report.OK = resp.StatusCode == http.StatusOK && report.BusinessCode == ""
+	raw, readErr := readProbeResponse(resp.Body)
+	if readErr != nil {
+		report.Error = readErr.Error()
+		return report
+	}
+	code, _ := probeBusinessCode(raw)
+	report.BusinessCode = safeProbeBusinessCode(code)
+	if err := validateProbeResponse(resp.StatusCode, raw); err != nil {
+		report.Error = err.Error()
+		return report
+	}
+	// 默认短问答用于确认可见文本已完整交付，而非只收到思考块或输出上限终态。
+	// 自定义问题保留通用的完整 Anthropic 消息校验，不强制固定回答形态。
+	if opt.Message == "只回复 OK" {
+		if err := validateDefaultProbeAnswer(raw); err != nil {
+			report.Error = err.Error()
+			return report
+		}
+	}
+	report.OK = true
 	return report
 }
 
@@ -419,30 +435,117 @@ func probeDeviceMid(acc *model.Account) (string, string) {
 }
 
 // probeTransport 复用账号绑定的出口；没有绑定就走直连。
-func probeTransport(acc *model.Account, timeout time.Duration) (http.RoundTripper, string) {
+func probeTransport(acc *model.Account, timeout time.Duration) (http.RoundTripper, string, error) {
 	if acc.ProxyURL == nil || strings.TrimSpace(*acc.ProxyURL) == "" {
-		return http.DefaultTransport, "direct"
+		return http.DefaultTransport, "direct", nil
 	}
 	raw := strings.TrimSpace(*acc.ProxyURL)
 	transport, err := proxy.TransportForTimeout(raw, timeout)
 	if err != nil {
-		return http.DefaultTransport, "direct(proxy-invalid)"
+		return nil, "account_proxy", err
 	}
-	return transport, "proxy:" + probeEgressLabel(raw)
+	return transport, "account_proxy", nil
 }
 
-func probeEgressLabel(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return "unknown"
+func newProbeHTTPClient(transport http.RoundTripper, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
-	return parsed.Scheme + "://" + parsed.Host
+}
+
+func readProbeResponse(reader io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(reader, probeResponseLimit+1))
+	if err != nil {
+		return raw, fmt.Errorf("读取响应失败")
+	}
+	if len(raw) > probeResponseLimit {
+		return raw, fmt.Errorf("响应体超过 1 MiB 上限")
+	}
+	return raw, nil
+}
+
+func probeBodyPrefix(raw []byte) string {
+	if len(raw) > probeResponsePreviewLimit {
+		raw = raw[:probeResponsePreviewLimit]
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func validateProbeResponse(status int, raw []byte) error {
+	if status != http.StatusOK {
+		return fmt.Errorf("上游 HTTP 状态异常")
+	}
+	payload, err := decodeProbeObject(raw)
+	if err != nil {
+		return fmt.Errorf("响应不是完整的单个 JSON 对象")
+	}
+	code, _ := probeBusinessCode(raw)
+	if code != "" && code != "0" {
+		return fmt.Errorf("上游业务错误")
+	}
+	if value, ok := payload["error"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		return fmt.Errorf("响应包含错误对象")
+	}
+	var message struct {
+		Type       string            `json:"type"`
+		Role       string            `json:"role"`
+		ID         string            `json:"id"`
+		Content    []json.RawMessage `json:"content"`
+		StopReason string            `json:"stop_reason"`
+	}
+	if err := json.Unmarshal(raw, &message); err != nil || message.Type != "message" ||
+		message.Role != "assistant" || strings.TrimSpace(message.ID) == "" ||
+		message.Content == nil || strings.TrimSpace(message.StopReason) == "" {
+		return fmt.Errorf("响应缺少完整 assistant message 字段")
+	}
+	return nil
+}
+
+func validateDefaultProbeAnswer(raw []byte) error {
+	var message struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		StopReason string `json:"stop_reason"`
+	}
+	if err := json.Unmarshal(raw, &message); err != nil {
+		return fmt.Errorf("默认问答响应格式无效")
+	}
+	for _, block := range message.Content {
+		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+			if message.StopReason == "end_turn" {
+				return nil
+			}
+			return fmt.Errorf("默认问答未以 end_turn 正常结束")
+		}
+	}
+	return fmt.Errorf("默认问答没有非空文本内容")
+}
+
+func decodeProbeObject(raw []byte) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var payload map[string]json.RawMessage
+	if err := decoder.Decode(&payload); err != nil || payload == nil {
+		return nil, fmt.Errorf("invalid JSON object")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("trailing JSON data")
+	}
+	return payload, nil
 }
 
 // probeBusinessCode 从响应体里提取业务码与文案（外层 code/message 或 error 嵌套）。
 func probeBusinessCode(raw []byte) (string, string) {
 	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&payload); err != nil || payload == nil {
 		return "", ""
 	}
 	code := ""
@@ -472,6 +575,18 @@ func probeBusinessCode(raw []byte) (string, string) {
 		}
 	}
 	return code, message
+}
+
+func safeProbeBusinessCode(code string) string {
+	if code == "" || len(code) > 10 {
+		return ""
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return code
 }
 
 func probeStringify(value any) string {
