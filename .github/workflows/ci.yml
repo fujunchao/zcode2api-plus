@@ -339,7 +339,7 @@ jobs:
           import json, pathlib, sys
           root = pathlib.Path(sys.argv[1])
           cases = {
-              "compose-version-default.json": "4.1.2",
+              "compose-version-default.json": "4.2.0",
               "compose-version-420.json": "4.2.0",
               "compose-version-rollback.json": "4.1.2",
           }

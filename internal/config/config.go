@@ -631,9 +631,12 @@ var (
 	// 生产真机探针对照：4.1.2 版本头 + 3191 文案返回 200（含 GLM-5.4），而 4.1.2 +
 	// 回落 legacy 文案返回 405/3012，证明上游判文案不判版本号。默认值随之切到 4.1.2
 	// （见 docs/releases/v2.15.2-go.md）。
-	// 回退：ZCODE_CLIENT_VERSION=4.0.0 / 3.19.1（3191 档案保留），或更旧的
-	// 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1（改环境变量重启即可，无需换镜像）。
-	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.1.2")
+	// 2026-12-13 复核 4.2.0：system 三块与 Desktop Context 与 4.1.2 同档；154 上
+	// GLM-5.4 基线/候选短问答、隔离网关流式及无副作用工具往返均通过，故默认切到 4.2.0。
+	// 这些是受控冒烟，不代表官方桌面端验收、24 小时灰度或回滚演练完成；详见适配记录。
+	// 回退：ZCODE_CLIENT_VERSION=4.1.2（3191 档案仍保留），或更旧的
+	// 4.0.0 / 3.19.1 / 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1。
+	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.0")
 	// ZcodeClientPlatform 复合平台串（`${裸平台}-${架构}`），供请求头 X-Platform 与
 	// 后台展示使用。默认值由 profile.go 的裸平台 / 架构派生，避免两处各写一份而漂移；
 	// ZCODE_CLIENT_PLATFORM 仍可单独覆盖（旧部署兼容）。
@@ -656,7 +659,7 @@ var (
 	UserAgent = env("UPSTREAM_USER_AGENT", "ZCode/"+ZcodeClientVersion)
 
 	// AppVersion 供 /meta 与后台展示；-go 后缀标识运行时版本。
-	AppVersion = "2.15.3-go"
+	AppVersion = "2.15.4-go"
 )
 
 // RiskSilentWindow 风控静默窗口的 Duration 形态。
