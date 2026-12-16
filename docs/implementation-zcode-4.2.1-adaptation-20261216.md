@@ -37,4 +37,9 @@
 ## 4. 验证记录
 
 - 本地只做静态检查、`gofmt` 与差异检查；按 AGENTS.md 未在开发机运行 Go/前端自动化测试。
-- 分支提交的完整 CI、tag 对应提交的 release 验证、附件与镜像核对结果在发布后回写于此；对应 tag 与提交以 GitHub Actions 实际记录为准。
+- 分支 `codex/zcode-4.2.1-adaptation` 提交 `34660aa14b9d23a917219728f0988b1aa5dcfb1c`（两个提交：`9dba1ef` 适配、`34660aa` 默认切换）：完整 CI [run 49708383970](https://github.com/fujunchao/zcode2api-plus/actions/runs/49708383970) **success**；`test`、`test-race`、`test-repeat`、`frontend`、`docker`、`sdk-compat`、`newapi-compat`、`windows-proxy-journal`、`workflows` 与 5 平台 `cross-build` 全部成功。
+- 标签 `v2.15.5-go`（annotated tag 对象 `e2c8f1e939f7ae6e46aa6ff367d078b974ba87f6`，peeled commit 同上）触发 [release run 49709060794](https://github.com/fujunchao/zcode2api-plus/actions/runs/49709060794)：**success**；validate 全套在 tag 指向提交重新通过，5 个平台 build 与 image job 成功。
+- [Release v2.15.5-go](https://github.com/fujunchao/zcode2api-plus/releases/tag/v2.15.5-go) 已发布（非 draft / 非 prerelease），5 个附件状态均为 uploaded：`zcode2api-linux-amd64`（19,415,224 B）、`zcode2api-linux-arm64`（18,743,480 B）、`zcode2api-darwin-amd64`（19,915,392 B）、`zcode2api-darwin-arm64`（19,343,810 B）、`zcode2api-windows-amd64.exe`（18,622,976 B）。
+- GHCR：`ghcr.io/fujunchao/zcode2api-plus:2.15.5-go` 与 `latest` 经 registry manifest 查询均返回 200 且 digest 相同：`sha256:686f30045ec247c3ae5c5fb71186bb8cc1571167db5b78b06b2c5f6662f6a38f`（OCI image index，含 `linux/amd64` 与 `linux/arm64`）。
+- 记录文件：`.local/zcode-v421-audit-20261216/release-run-49709060794.json`、`release-v2.15.5-go.json`、`release-watch-49709060794.log`、`check-ghcr.cjs`。
+- 生产部署未在本轮执行；本次交付为推送分支、发布 Release 与更新 GHCR 镜像。
