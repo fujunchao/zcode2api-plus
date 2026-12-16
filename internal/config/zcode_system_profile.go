@@ -74,13 +74,17 @@ func ZcodeSystemProfileFor(version string) ZcodeSystemProfile {
 // 包括仍走 legacy 的 3.15.3 / 3.16.2 / 3.16.3——它们的档案同样经过核验。
 func ZcodeSystemProfileForExact(version string) (ZcodeSystemProfile, bool) {
 	switch strings.TrimSpace(version) {
-	case "3.19.1", "4.0.0", "4.1.2", "4.2.0":
+	case "3.19.1", "4.0.0", "4.1.2", "4.2.0", "4.2.1":
 		// 4.0.0 与 3.19.1 的默认 system 逐字节相同（2026-11-23 核验），共用 3191 档案；
 		// 4.1.2（2026-12-05 独立重建核验）默认三块 35 / 1,233 / 4,564 B 与 Desktop
 		// Context 1,100 B 也与 4.0.0 逐字节相同，同样复用 3191。
 		// 4.2.0（2026-12-13 样本静态核验）system / 桌面上下文与 4.1.2 同档，
 		// 协议与客户端侧增量不改变本档案；真实上游与入口兼容仍须隔离验证。
-		// 仍按精确枚举登记，未知的 4.0.x / 4.1.x 继续回落 legacy 并告警。
+		// 4.2.1（2026-12-16 本机 4.2.1.11467 / 87f28184 静态核验）：默认三块 35 /
+		// 1,233 / 4,564 B、Desktop Context 1,100 B，可选 total-tokens 版与中文回复
+		// 提醒均与 4.2.0 逐字节相同；端点、请求头/体与模型集合未变，复用 3191。
+		// 该结论来自安装包静态逆向，未做 4.2.1 真机探针。仍按精确枚举登记：未知的
+		// 4.0.x / 4.1.x / 4.2.x（如 4.2.1.1、4.2.2）继续回落 legacy 并告警。
 		return ZcodeSystemProfile3191, true
 	case "3.18.0", "3.18.2":
 		return ZcodeSystemProfile3180, true

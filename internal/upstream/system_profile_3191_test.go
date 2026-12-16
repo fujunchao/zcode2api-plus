@@ -445,7 +445,7 @@ func Test3191AliasFor420(t *testing.T) {
 	if !exact || profile != config.ZcodeSystemProfile3191 || !profile.UsesUserReminderEnvironment() {
 		t.Fatalf("4.2.0 档案 = (%q, %v)，期望 3191 精确命中", profile, exact)
 	}
-	for _, version := range []string{"4.2", "4.20", "4.2.1", "4.2.0.1"} {
+	for _, version := range []string{"4.2", "4.20", "4.2.0.1", "4.2.1.1", "4.2.2"} {
 		if got, ok := config.ZcodeSystemProfileForExact(version); ok || got != config.ZcodeSystemProfileLegacy {
 			t.Fatalf("未经核验的近似版本 %s 应回落 legacy，实际 (%q, %v)", version, got, ok)
 		}
@@ -468,6 +468,38 @@ func Test3191AliasFor420(t *testing.T) {
 	}
 }
 
+// Test3191AliasFor421 锁定 4.2.1 的精确档案映射与 4.2.0 的静态文案一致性。
+// 2026-12-16 本机安装 4.2.1.11467 / 87f28184 静态核验：默认三块 35 / 1,233 / 4,564 B、
+// Desktop Context 1,100 B 与可选变体均与 4.2.0 逐字节相同。该用例只验证本地适配，
+// 不代表已通过真实上游请求；相邻的 4.2.1.1 / 4.2.2 等继续回落 legacy 并告警。
+func Test3191AliasFor421(t *testing.T) {
+	profile, exact := config.ZcodeSystemProfileForExact("4.2.1")
+	if !exact || profile != config.ZcodeSystemProfile3191 || !profile.UsesUserReminderEnvironment() {
+		t.Fatalf("4.2.1 档案 = (%q, %v)，期望 3191 精确命中", profile, exact)
+	}
+	for _, version := range []string{"4.2", "4.20", "4.2.0.1", "4.2.1.1", "4.2.2"} {
+		if got, ok := config.ZcodeSystemProfileForExact(version); ok || got != config.ZcodeSystemProfileLegacy {
+			t.Fatalf("未经核验的近似版本 %s 应回落 legacy，实际 (%q, %v)", version, got, ok)
+		}
+	}
+	withSystemVersion(t, "4.2.0")
+	wantBlocks := ZcodeSystemBlocks()
+	wantDesktop := zcodeDesktopContext()
+	withSystemVersion(t, "4.2.1")
+	if got := ZcodeSystemBlocks(); !reflect.DeepEqual(got, wantBlocks) {
+		t.Fatal("4.2.1 system 应与已核验的 4.2.0 静态文案逐字节相同")
+	}
+	if got := zcodeDesktopContext(); got != wantDesktop {
+		t.Fatal("4.2.1 桌面上下文应与 4.2.0 逐字节相同")
+	}
+	if got := config.ZcodeSourceHeaders()["X-ZCode-App-Version"]; got != "4.2.1" {
+		t.Fatalf("4.2.1 非模型来源头版本 = %q", got)
+	}
+	if got, want := config.ZcodeClientProfile().ModelUserAgent(), "ZCode/4.2.1 ai-sdk/provider-utils/4.0.27 runtime/node.js/24"; got != want {
+		t.Fatalf("4.2.1 模型 UA = %q，期望 %q", got, want)
+	}
+}
+
 // Test412ExplicitVersionHeadBodyPairing 显式声明 4.1.2 时的头体联验。
 //
 // 缺口来源（2026-12-05 外部审核）：既有的 4.1.2 覆盖是通过 withSystemVersion 直接改包级
@@ -487,6 +519,10 @@ func Test412ExplicitVersionHeadBodyPairing(t *testing.T) {
 
 func Test420ExplicitVersionHeadBodyPairing(t *testing.T) {
 	assert3191ExplicitVersionHeadBodyPairing(t, "4.2.0")
+}
+
+func Test421ExplicitVersionHeadBodyPairing(t *testing.T) {
+	assert3191ExplicitVersionHeadBodyPairing(t, "4.2.1")
 }
 
 func assert3191ExplicitVersionHeadBodyPairing(t *testing.T, version string) {
