@@ -3,7 +3,7 @@
 - 方案日期：2026-12-16（Asia/Shanghai）
 - 基线：分支 `codex/zcode-4.2.0-adaptation`，HEAD `b140985`（`v2.15.4-go` 之后的文档提交）
 - 当前默认：`ZCODE_CLIENT_VERSION=4.2.0` → 3191 档案；当前产品版本：`2.15.4-go`
-- 状态：**已实施并发布**（2026-12-16；`v2.15.5-go`，分支 CI 与 release 均成功，实际记录见 [实施记录](implementation-zcode-4.2.1-adaptation-20261216.md)）。
+- 状态：**已实施、发布并部署生产验证**（2026-12-16；`v2.15.5-go`，分支 CI 与 release 均成功；生产 154 已更新，单次 4.2.1 真机探针 HTTP 200，实际记录见 [实施记录](implementation-zcode-4.2.1-adaptation-20261216.md)）。
 
 ## 1. 目标与边界
 
