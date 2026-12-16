@@ -634,9 +634,14 @@ var (
 	// 2026-12-13 复核 4.2.0：system 三块与 Desktop Context 与 4.1.2 同档；154 上
 	// GLM-5.4 基线/候选短问答、隔离网关流式及无副作用工具往返均通过，故默认切到 4.2.0。
 	// 这些是受控冒烟，不代表官方桌面端验收、24 小时灰度或回滚演练完成；详见适配记录。
-	// 回退：ZCODE_CLIENT_VERSION=4.1.2（3191 档案仍保留），或更旧的
-	// 4.0.0 / 3.19.1 / 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1。
-	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.0")
+	// 2026-12-16 复核 4.2.1：本机 4.2.1.11467 / 87f28184 的默认三块 system（35 /
+	// 1,233 / 4,564 B）、Desktop Context 1,100 B、可选 total-tokens 版与中文回复提醒
+	// 均与 4.2.0 逐字节相同；API 路径、请求头/体、模型集合与 SDK 常量未变，故登记
+	// 4.2.1 → 3191 并切为默认。该结论来自静态全量逆向，未做 4.2.1 真机探针；启用
+	// memoryRoot 等动态 system 内容不在静态档案范围内（调用者自带时原样保留）。
+	// 回退：ZCODE_CLIENT_VERSION=4.2.0（3191 档案仍保留），或更旧的 4.1.2 / 4.0.0 /
+	// 3.19.1 / 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1。
+	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.1")
 	// ZcodeClientPlatform 复合平台串（`${裸平台}-${架构}`），供请求头 X-Platform 与
 	// 后台展示使用。默认值由 profile.go 的裸平台 / 架构派生，避免两处各写一份而漂移；
 	// ZCODE_CLIENT_PLATFORM 仍可单独覆盖（旧部署兼容）。
@@ -659,7 +664,7 @@ var (
 	UserAgent = env("UPSTREAM_USER_AGENT", "ZCode/"+ZcodeClientVersion)
 
 	// AppVersion 供 /meta 与后台展示；-go 后缀标识运行时版本。
-	AppVersion = "2.15.4-go"
+	AppVersion = "2.15.5-go"
 )
 
 // RiskSilentWindow 风控静默窗口的 Duration 形态。

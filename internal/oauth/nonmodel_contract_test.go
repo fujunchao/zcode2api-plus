@@ -16,7 +16,7 @@ import (
 
 func TestOAuthTokenNativeHTTPContract(t *testing.T) {
 	oldVersion, oldUA := config.ZcodeClientVersion, config.UserAgent
-	config.ZcodeClientVersion, config.UserAgent = "4.2.0", "ZCode/4.2.0"
+	config.ZcodeClientVersion, config.UserAgent = "4.2.1", "ZCode/4.2.1"
 	t.Cleanup(func() { config.ZcodeClientVersion, config.UserAgent = oldVersion, oldUA })
 
 	flow := NewFlow()

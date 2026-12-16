@@ -17,7 +17,7 @@ import (
 // 真实 HTTP 入口同时校验目标、账号认证、来源档案和直连/代理传输，不只测造头函数。
 func TestClaimNonmodelHTTPContract(t *testing.T) {
 	oldVersion, oldUA := config.ZcodeClientVersion, config.UserAgent
-	config.ZcodeClientVersion, config.UserAgent = "4.2.0", "ZCode/4.2.0"
+	config.ZcodeClientVersion, config.UserAgent = "4.2.1", "ZCode/4.2.1"
 	t.Cleanup(func() { config.ZcodeClientVersion, config.UserAgent = oldVersion, oldUA })
 
 	for _, proxied := range []bool{false, true} {

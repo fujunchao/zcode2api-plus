@@ -26,10 +26,10 @@ func TestClientVersionShape(t *testing.T) {
 	}
 }
 
-// 默认声明必须是已登记且通过受控真实请求冒烟的版本：4.2.0 精确复用 3191 档案；
+// 默认声明必须是已登记且通过核验的版本：4.2.1 按 2026-12-16 静态逆向精确复用 3191 档案；
 // 旧版本仍可通过 ZCODE_CLIENT_VERSION 显式回退，本断言只守未设置环境变量时的默认值。
 func TestDefaultClientVersionHasVerifiedPromptPair(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("ZCODE_CLIENT_VERSION")) == "" && ZcodeClientVersion != "4.2.0" {
+	if strings.TrimSpace(os.Getenv("ZCODE_CLIENT_VERSION")) == "" && ZcodeClientVersion != "4.2.1" {
 		t.Fatalf("默认客户端声明未同步: %q", ZcodeClientVersion)
 	}
 }

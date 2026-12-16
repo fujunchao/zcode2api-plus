@@ -11,7 +11,7 @@ import (
 
 func TestClientConfigSummaryIsSeparateAndRedacted(t *testing.T) {
 	oldVersion := config.ZcodeClientVersion
-	config.ZcodeClientVersion = "4.2.0"
+	config.ZcodeClientVersion = "4.2.1"
 	t.Cleanup(func() { config.ZcodeClientVersion = oldVersion })
 	t.Setenv("UPSTREAM_USER_AGENT", "synthetic-secret-user-agent")
 
@@ -21,7 +21,7 @@ func TestClientConfigSummaryIsSeparateAndRedacted(t *testing.T) {
 	printClientConfigSummary()
 	got := output.String()
 	for _, want := range []string{
-		"version=4.2.0", "version_status=valid", "system_profile=3.19.1",
+		"version=4.2.1", "version_status=valid", "system_profile=3.19.1",
 		"system_profile_exact=true", "upstream_user_agent_override=true",
 	} {
 		if !strings.Contains(got, want) {
@@ -35,7 +35,7 @@ func TestClientConfigSummaryIsSeparateAndRedacted(t *testing.T) {
 
 func TestClientConfigSummaryRejectsLogInjection(t *testing.T) {
 	oldVersion := config.ZcodeClientVersion
-	config.ZcodeClientVersion = "4.2.0\n网关 API Key: synthetic-secret"
+	config.ZcodeClientVersion = "4.2.1\n网关 API Key: synthetic-secret"
 	t.Cleanup(func() { config.ZcodeClientVersion = oldVersion })
 	t.Setenv("UPSTREAM_USER_AGENT", "")
 

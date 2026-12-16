@@ -333,15 +333,17 @@ jobs:
           docker compose config --quiet
           unset ZCODE_CLIENT_VERSION
           docker compose config --format json > "$RUNNER_TEMP/compose-version-default.json"
-          ZCODE_CLIENT_VERSION=4.2.0 docker compose config --format json > "$RUNNER_TEMP/compose-version-420.json"
-          ZCODE_CLIENT_VERSION=4.1.2 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback.json"
+          ZCODE_CLIENT_VERSION=4.2.1 docker compose config --format json > "$RUNNER_TEMP/compose-version-421.json"
+          ZCODE_CLIENT_VERSION=4.2.0 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback-420.json"
+          ZCODE_CLIENT_VERSION=4.1.2 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback-412.json"
           python3 - "$RUNNER_TEMP" <<'PY'
           import json, pathlib, sys
           root = pathlib.Path(sys.argv[1])
           cases = {
-              "compose-version-default.json": "4.2.0",
-              "compose-version-420.json": "4.2.0",
-              "compose-version-rollback.json": "4.1.2",
+              "compose-version-default.json": "4.2.1",
+              "compose-version-421.json": "4.2.1",
+              "compose-version-rollback-420.json": "4.2.0",
+              "compose-version-rollback-412.json": "4.1.2",
           }
           for name, expected in cases.items():
               config = json.loads((root / name).read_text())
