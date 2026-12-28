@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -151,5 +152,90 @@ func TestSubscriptionFetchBoundsAndPrivacy(t *testing.T) {
 	}
 	if targetHits != 0 {
 		t.Fatal("不应跟随订阅重定向")
+	}
+}
+
+func TestSubscriptionFetchRetry(t *testing.T) {
+	// drop 直接断开 TCP，制造 client.Do 层面的网络错误（最贴近真实抖动）。
+	drop := func(w http.ResponseWriter) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+
+	t.Run("首次网络失败重试一次后成功", func(t *testing.T) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) == 1 {
+				drop(w)
+				return
+			}
+			_, _ = w.Write([]byte("[]"))
+		}))
+		defer server.Close()
+		data, err := fetch(context.Background(), server.URL)
+		if err != nil || string(data) != "[]" || hits.Load() != 2 {
+			t.Fatalf("重试后应成功: data=%q err=%v hits=%d", data, err, hits.Load())
+		}
+	})
+
+	t.Run("连续网络失败只重试一次", func(t *testing.T) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			drop(w)
+		}))
+		defer server.Close()
+		_, err := fetch(context.Background(), server.URL)
+		if err == nil || !strings.Contains(err.Error(), "订阅连接失败或超时") || hits.Load() != int32(fetchAttempts) {
+			t.Fatalf("应按 %d 次尝试后失败: err=%v hits=%d", fetchAttempts, err, hits.Load())
+		}
+	})
+
+	t.Run("非 200 不重试", func(t *testing.T) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer server.Close()
+		if _, err := fetch(context.Background(), server.URL); err == nil || hits.Load() != 1 {
+			t.Fatalf("非 200 是确定性结论，不该重试: err=%v hits=%d", err, hits.Load())
+		}
+	})
+
+	t.Run("超过大小限制不重试", func(t *testing.T) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte(strings.Repeat("x", MaxResponse+1)))
+		}))
+		defer server.Close()
+		if _, err := fetch(context.Background(), server.URL); err == nil || hits.Load() != 1 {
+			t.Fatalf("超大小是确定性结论，不该重试: err=%v hits=%d", err, hits.Load())
+		}
+	})
+
+	t.Run("上下文已取消立即返回且不发请求", func(t *testing.T) {
+		var hits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte("[]"))
+		}))
+		defer server.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := fetch(ctx, server.URL); err == nil || hits.Load() != 0 {
+			t.Fatalf("已取消不应再发请求: err=%v hits=%d", err, hits.Load())
+		}
+	})
+}
+
+func TestSubscriptionFetchBudget(t *testing.T) {
+	// 拉取超时与重试必须留在任务预算内，否则会挤掉候选探针（budget_seconds 默认 180）。
+	const budget = 180 * time.Second
+	if worst := fetchTimeout*time.Duration(fetchAttempts) + 40*time.Second; worst >= budget {
+		t.Fatalf("订阅拉取最坏 %s 会挤占任务预算 %s", worst, budget)
 	}
 }
