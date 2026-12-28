@@ -23,40 +23,98 @@ import (
 // concurrency=4、candidates=15，按 10s 算最坏 15/4*10=37.5s，预算放得下。
 const probeTimeout = 10 * time.Second
 
+// 订阅拉取（不是代理探针）的超时与重试次数。
+//
+// 2026-12-28 生产统计：自动订阅任务约 16% 的失败是「订阅连接失败或超时」，
+// 且失败耗时几乎都贴在旧的 10s 上限上——上游 proxy-checker 的快照 JSON 已是 1MB 量级，
+// 跨境 RTT 加抖动经常把总耗时顶过 10s，线路本身往往没问题。
+// 因此单次超时放宽到 30s，并在**网络层失败**时重试一次；确定性结论（地址非法、
+// 非 200、超大小限制）不重试，重试只会白等一轮任务预算。
+//
+// 预算核算（budget_seconds 默认 180、concurrency=4、candidates=15）：
+// 拉取最多 30s×2 + 退避 0.5s ≈ 60.5s，探针 15/4×10s ≈ 37.5s，合计 < 180s。
+const (
+	fetchTimeout  = 30 * time.Second
+	fetchAttempts = 2
+)
+
+// 订阅响应读取的两类失败：前者是网络层中断（值得重试），后者是确定性越界。
+var (
+	errReadFailed = errors.New("响应读取失败")
+	errTooLarge   = errors.New("响应超过大小限制")
+)
+
 func readLimited(body io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
-		return nil, errors.New("响应读取失败")
+		return nil, errReadFailed
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("响应超过大小限制")
+		return nil, errTooLarge
 	}
 	return data, nil
 }
 
 func noRedirect(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 
+// fetchError 区分「值得重试的网络层失败」与「确定性结论」（地址非法、非 200、超大小）。
+// 只重试前者：后者重试只会白等一轮任务预算，还会把错误文案改得难排查。
+type fetchError struct {
+	msg   string
+	retry bool
+}
+
+func (e *fetchError) Error() string { return e.msg }
+
+// fetch 拉取订阅正文；网络层失败时按 fetchAttempts 重试，其余错误立即返回。
+//
+// 上游 proxy-checker 的订阅快照本身是稳定文件，偶发失败几乎都是跨境抖动/网关切换，
+// 隔一次就能通过；因此重试次数固定为 1，不做指数退避（那会吃掉探针预算）。
 func fetch(ctx context.Context, endpoint string) ([]byte, error) {
-	transport, err := proxy.NewTransport("", 10*time.Second)
+	for attempt := 1; ; attempt++ {
+		data, err := fetchOnce(ctx, endpoint)
+		if err == nil {
+			return data, nil
+		}
+		var fe *fetchError
+		if !errors.As(err, &fe) || !fe.retry || attempt >= fetchAttempts || ctx.Err() != nil {
+			return nil, err
+		}
+		// 重试前短暂让路：上游重启/网关切换这类抖动用「立刻再打一次」救不回来。
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func fetchOnce(ctx context.Context, endpoint string) ([]byte, error) {
+	transport, err := proxy.NewTransport("", fetchTimeout)
 	if err != nil {
-		return nil, errors.New("订阅客户端构造失败")
+		return nil, &fetchError{msg: "订阅客户端构造失败"}
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
+	client := &http.Client{Transport: transport, Timeout: fetchTimeout, CheckRedirect: noRedirect}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, errors.New("订阅地址无效")
+		return nil, &fetchError{msg: "订阅地址无效"}
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("订阅连接失败或超时")
+		return nil, &fetchError{msg: "订阅连接失败或超时", retry: true}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("订阅未返回 HTTP 200，请检查地址与访问权限")
+		return nil, &fetchError{msg: "订阅未返回 HTTP 200，请检查地址与访问权限"}
 	}
-	return readLimited(resp.Body, MaxResponse)
+	data, err := readLimited(resp.Body, MaxResponse)
+	if err != nil {
+		// 读到一半断开/连接被重置属于网络层失败；超过大小限制是确定性结论。
+		return nil, &fetchError{msg: err.Error(), retry: errors.Is(err, errReadFailed)}
+	}
+	return data, nil
 }
 
 // Parse 保留逐条拒绝计数，但结构/大小越界拒绝整批，绝不退回 TXT 导入。
