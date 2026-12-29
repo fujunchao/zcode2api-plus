@@ -82,11 +82,25 @@
 
 ### 4.2 发布
 
-（待发布完成后补充 tag、run、附件与镜像）
+- tag `v2.15.7-go` 指向 `b3847a8`；[release run 52505154749](https://github.com/fujunchao/zcode2api-plus/actions/runs/52505154749) 成功：validate 全绿、5 平台 build 成功、image 推送成功。
+- Release 5 个附件已上传：`zcode2api-linux-amd64`、`zcode2api-linux-arm64`、`zcode2api-darwin-amd64`、`zcode2api-darwin-arm64`、`zcode2api-windows-amd64.exe`；镜像 `ghcr.io/fujunchao/zcode2api-plus:2.15.7-go`，digest `sha256:537272c608cf833619f1abb68a9bf08361d8c6942ddf5e4371ce6b9de7e712b5`，`latest` 可解析。
 
 ### 4.3 生产部署与验证（154）
 
-（待部署完成后补充 154 状态、探针、413、工具回图与 new-api 链路结果）
+- 变更前（2026-12-29 18:57 CST）：`zcode2api` 2.15.6-go healthy、restarts=0、镜像 `sha256:894a6d04…`、`/meta=2.15.6-go`；Compose SHA256 `94112fe4…`。
+- 备份：`docker-compose.yml.backup-v2.15.7-20261229T110414Z`（SHA256 `94112fe4…`）；仅把镜像标签 `2.15.6-go → 2.15.7-go`，新 Compose SHA256 `6ad020f0…`；未改环境变量、数据卷或账号库。
+- 拉取与重建：`docker compose pull` 28s；`docker compose up -d` 16s；容器 healthy、restarts=0、启动于 2026-12-29T11:04:54Z。
+- 启动核验：`/meta={"version":"2.15.7-go"}`；启动摘要 `version=4.2.3 version_status=valid system_profile=3.19.1 system_profile_exact=true upstream_user_agent_override=false`。
+- 真机探针：
+  - `probe --model glm-5.3-flash --max-tokens 16`：`ok=true`、HTTP 200、2,746 ms。
+  - `probe --model GLM-5.4`：16 / 64 token 与 `--effort low` 两次未得到非空正文或网络失败；改用 `--max-tokens 128`（不传 effort）成功：`ok=true`、HTTP 200、6,650 ms。GLM-5.4 为推理模型，小预算不保证正文，不是 4.2.3 回归。
+- `GET /v1/models`：200，`["glm-5.3-flash","GLM-5.4"]`。
+- 管理端 `/admin/api/status` 的 `model_quotas`：仅 `glm-5.3-flash` 与 `GLM-5.4`（各 accounts=70、snapshot_accounts=70），无 GLM-5.3 卡片。
+- `POST /v1/messages model=GLM-5.3`：400 `model_not_available`，message 含「可能已下架」与「請改用 glm-5.3-flash、GLM-5.4」，未触达上游。
+- 17 MiB 请求体：413 `request_too_large`（418 ms），未触达上游；普通请求不受影响。
+- Responses 工具回图：`function_call_output.output[]` 含合成 PNG（短码 K7Q2）→ 200，模型回复 `K7Q2`（2,339 ms）；同图走普通用户消息对照 → 200，回复 `K7Q2`（1,946 ms）。
+- new-api：渠道 4 的 `model_mapping` 仍为 `{"glm-5.3":"GLM-5.4","glm-5.4":"GLM-5.4"}`；经 new-api 发 `glm-5.3` 返回 200，响应 `model=glm-5.4`。
+- 部署后短时日志观察：无 `ERR` / `panic` / 上游 5xx / 断流错误；容器内存约 460 MiB。
 
 ## 5. 回滚
 
