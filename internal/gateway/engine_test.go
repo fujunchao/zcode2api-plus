@@ -1324,7 +1324,7 @@ func TestModelsEndpoint(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Object != "list" || len(payload.Data) != 3 {
+	if payload.Object != "list" || len(payload.Data) != len(PublishedModels()) {
 		t.Fatalf("模型清单不符: %s", raw)
 	}
 	if payload.Data[0].Type != "model" || payload.Data[0].DisplayName != payload.Data[0].ID {
@@ -1332,6 +1332,9 @@ func TestModelsEndpoint(t *testing.T) {
 	}
 	found := false
 	for _, item := range payload.Data {
+		if item.ID == "GLM-5.3" {
+			t.Fatalf("默认公布集合不应含 GLM-5.3: %s", raw)
+		}
 		if item.ID == "GLM-5.4" {
 			found = true
 		}

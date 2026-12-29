@@ -630,15 +630,17 @@ func TestDailyQuotaExpiryKeepsEntitlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	setQuotaColumns(t, f.st, acc, map[string]map[string]any{
-		"套餐-1": dailyQuota("GLM-5.3", 100, now),
+		"套餐-1": dailyQuota("GLM-5.4", 100, now),
 	})
 
-	if got := modelIDs(t, f); !reflect.DeepEqual(got, []string{"GLM-5.3"}) {
+	if got := modelIDs(t, f); !reflect.DeepEqual(got, []string{"GLM-5.4"}) {
 		t.Fatalf("日额度过期不该把模型从清单里摘掉: %v", got)
 	}
 	// 账号仍可被选中（余额还在），用上游 503 把它冷却掉，最终落到「此刻没号」。
 	f.respond = jsonResp(http.StatusServiceUnavailable, "{\"error\":{\"message\":\"upstream maintenance\"}}")
-	status, raw := f.post(t, msgBody(), "sk-test")
+	body := msgBody()
+	body["model"] = "GLM-5.4"
+	status, raw := f.post(t, body, "sk-test")
 	if status != http.StatusServiceUnavailable {
 		t.Fatalf("日额度过期应仍 503（可重试）: %d %s", status, raw)
 	}
