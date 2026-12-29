@@ -53,7 +53,7 @@ func TestChatStreamContextWindowEmptyBecomesError(t *testing.T) {
 		``,
 	}, "\n")
 	var out strings.Builder
-	if err := reencodeSSE(strings.NewReader(upstream), false, func(s string) error { out.WriteString(s); return nil }); err != nil {
+	if err := reencodeSSE(strings.NewReader(upstream), false, func(s string) error { out.WriteString(s); return nil }); err != nil && !gateway.IsBusinessFailure(err) {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -115,7 +115,7 @@ func TestResponsesStreamContextWindowEmptyBecomesFailed(t *testing.T) {
 		``,
 	}, "\n")
 	var events []string
-	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil {
+	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil && !gateway.IsBusinessFailure(err) {
 		t.Fatal(err)
 	}
 	var failed map[string]any
@@ -264,7 +264,7 @@ func TestResponsesStreamContextWindowOnlyReasoningMetadataBecomesFailed(t *testi
 		``,
 	}, "\n")
 	var events []string
-	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil {
+	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil && !gateway.IsBusinessFailure(err) {
 		t.Fatal(err)
 	}
 	var failed map[string]any
