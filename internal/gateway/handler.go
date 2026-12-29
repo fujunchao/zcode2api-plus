@@ -37,6 +37,10 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if IsBodyTooLarge(err) {
+			WriteBodyTooLarge(w)
+			return
+		}
 		WriteJSON(w, http.StatusBadRequest, map[string]any{
 			"error": map[string]any{"message": "请求体不是合法 JSON", "type": "invalid_request"},
 		})
@@ -57,7 +61,7 @@ func (h *Handler) handleMessages(w http.ResponseWriter, r *http.Request) {
 		modelName := AnyToString(body["model"])
 		WriteJSON(w, http.StatusBadRequest, map[string]any{
 			"error": map[string]any{
-				"message": fmt.Sprintf("模型 %s 不在可用清單內，僅支持 %s", modelName, strings.Join(AvailableModels, ", ")),
+				"message": fmt.Sprintf("模型 %s 不在可用清單內，僅支持 %s", modelName, strings.Join(PublishedModels(), ", ")),
 				"type":    "model_not_allowed",
 			},
 		})

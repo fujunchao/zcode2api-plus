@@ -38,6 +38,10 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if gateway.IsBodyTooLarge(err) {
+			gateway.WriteBodyTooLarge(w)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON", "invalid_request_error")
 		return
 	}
@@ -52,7 +56,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	if !gateway.ModelAllowed(anthropicReq["model"]) {
 		writeError(w, http.StatusBadRequest,
 			"模型 "+gateway.AnyToString(anthropicReq["model"])+" 不在可用清單內，僅支持 "+
-				strings.Join(gateway.AvailableModels, ", "), "invalid_request_error")
+				strings.Join(gateway.PublishedModels(), ", "), "invalid_request_error")
 		return
 	}
 
@@ -93,6 +97,10 @@ func deliverJSON(w http.ResponseWriter, d gateway.Delivery) error {
 	var payload map[string]any
 	if err := json.Unmarshal(buffered, &payload); err != nil {
 		writeError(w, http.StatusBadGateway, "上游响应不是合法 JSON", "invalid_upstream_response")
+		return nil
+	}
+	if isContextWindowStopReason(payload["stop_reason"]) && !messageHasContent(payload) {
+		writeContextWindowExceeded(w)
 		return nil
 	}
 	converted := ConvertResponse(payload)

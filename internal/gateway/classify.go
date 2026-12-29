@@ -372,6 +372,45 @@ var ModelNameMap = map[string]string{
 // 出现大小写混用。
 var AvailableModels = []string{"glm-5.3-flash", "GLM-5.3", "GLM-5.4"}
 
+// PublishedModels 当前部署对外公布、并在管理端展示的模型集合。
+//
+// 由 ZCODE_ENABLED_MODELS 控制（逗号分隔、大小写不敏感），结果按 AvailableModels
+// 的顺序返回；留空、全部未知或解析后为空时退回完整 AvailableModels，避免新装部署
+// 没有可选模型。它只影响公布、管理端与替代建议；请求白名单仍是 AvailableModels，
+// 这样直接请求 GLM-5.3 仍会走「权益确定不含 → 400 model_not_available」的可读错误，
+// 而不是被白名单直接拒绝。
+func PublishedModels() []string {
+	raw := strings.TrimSpace(config.ZcodeEnabledModels)
+	if raw == "" {
+		return append([]string(nil), AvailableModels...)
+	}
+	wanted := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		if name := model.NormalizeModelName(part); name != "" {
+			wanted[name] = true
+		}
+	}
+	out := make([]string, 0, len(AvailableModels))
+	for _, name := range AvailableModels {
+		if wanted[model.NormalizeModelName(name)] {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return append([]string(nil), AvailableModels...)
+	}
+	return out
+}
+
+// publishedModelSet 返回 PublishedModels 的归一化集合，供权益/建议过滤复用。
+func publishedModelSet() map[string]bool {
+	set := map[string]bool{}
+	for _, name := range PublishedModels() {
+		set[model.NormalizeModelName(name)] = true
+	}
+	return set
+}
+
 var allowedModels = func() map[string]bool {
 	set := map[string]bool{}
 	for _, name := range AvailableModels {

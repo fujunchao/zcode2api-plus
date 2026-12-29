@@ -427,9 +427,19 @@ func TestFunctionCallOutputAcceptsContentArray(t *testing.T) {
 			}
 		})
 	}
-	// 非文本内容块没有 text 字段：退化为紧凑 JSON，而不是丢掉。
-	if got := functionCallOutputText([]any{map[string]any{"type": "input_image", "image_url": "u"}}); !strings.Contains(got, "input_image") {
-		t.Fatalf("无 text 的内容块不应被丢弃: %q", got)
+	// 数组里的图片块走结构化转换，不再把整个对象序列化成 JSON 文本。
+	blocks, err := responsesToolResultBlocks([]any{
+		map[string]any{"type": "input_image", "image_url": "data:image/png;base64,QUJD"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 1 || blocks[0].(map[string]any)["type"] != "image" {
+		t.Fatalf("图片块应转成 Anthropic image block: %v", blocks)
+	}
+	encoded, _ := json.Marshal(blocks)
+	if strings.Contains(string(encoded), "input_image") || strings.Contains(string(encoded), "image_url") {
+		t.Fatalf("图片块不应被序列化成文本: %s", encoded)
 	}
 }
 
@@ -438,7 +448,10 @@ func TestFunctionCallOutputArrayReachesToolResult(t *testing.T) {
 	msgs, err := convertResponsesInput([]any{
 		map[string]any{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
 		map[string]any{"type": "function_call_output", "call_id": "call_1",
-			"output": []any{map[string]any{"type": "input_text", "text": "tool-said-hi"}}},
+			"output": []any{
+				map[string]any{"type": "input_text", "text": "tool-said-hi"},
+				map[string]any{"type": "input_image", "image_url": "data:image/png;base64,QUJD"},
+			}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -452,6 +465,67 @@ func TestFunctionCallOutputArrayReachesToolResult(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), "tool_result") {
 		t.Fatalf("应转换为 tool_result: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"type":"image"`) || !strings.Contains(string(encoded), `"media_type":"image/png"`) ||
+		!strings.Contains(string(encoded), `"data":"QUJD"`) {
+		t.Fatalf("工具结果里的图片块未进入上游请求: %s", encoded)
+	}
+	if strings.Contains(string(encoded), "input_image") || strings.Contains(string(encoded), "image_url") {
+		t.Fatalf("工具图片不应退化成文本 JSON: %s", encoded)
+	}
+}
+
+// 图片、文本交错时顺序必须保持；图片走 base64 image block，文本块原样保留。
+func TestResponsesToolResultBlocksPreserveOrder(t *testing.T) {
+	blocks, err := responsesToolResultBlocks([]any{
+		map[string]any{"type": "input_text", "text": "before"},
+		map[string]any{"type": "input_image", "image_url": "data:image/png;base64,QUJD"},
+		map[string]any{"type": "input_text", "text": "after"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 3 {
+		t.Fatalf("应保留 3 个内容块: %v", blocks)
+	}
+	if blocks[0].(map[string]any)["type"] != "text" || blocks[0].(map[string]any)["text"] != "before" {
+		t.Fatalf("首个文本块顺序或内容不符: %v", blocks[0])
+	}
+	image := blocks[1].(map[string]any)
+	source, _ := image["source"].(map[string]any)
+	if image["type"] != "image" || source["type"] != "base64" || source["media_type"] != "image/png" || source["data"] != "QUJD" {
+		t.Fatalf("图片块内容不符: %v", image)
+	}
+	if blocks[2].(map[string]any)["type"] != "text" || blocks[2].(map[string]any)["text"] != "after" {
+		t.Fatalf("末个文本块顺序或内容不符: %v", blocks[2])
+	}
+}
+
+// 只有 file_id 的图片无法由网关解析：明确报错，而不是把 file_id 或空图送进上下文。
+func TestResponsesToolResultBlocksRejectsImageWithoutURL(t *testing.T) {
+	_, err := responsesToolResultBlocks([]any{
+		map[string]any{"type": "input_image", "file_id": "file_123"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "input_image") {
+		t.Fatalf("缺少 image_url 的 input_image 应报错: %v", err)
+	}
+}
+
+// input_file / 未知块只给有界占位文本：不得把 file_data 或 Base64 序列化进正文。
+func TestResponsesToolResultBlocksKeepsMediaOutOfText(t *testing.T) {
+	blocks, err := responsesToolResultBlocks([]any{
+		map[string]any{"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,QUJDREVGRw=="},
+		map[string]any{"type": "unknown_part", "secret": "x"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(blocks)
+	if strings.Contains(string(encoded), "QUJDREVGRw") || strings.Contains(string(encoded), "file_data") || strings.Contains(string(encoded), "secret") {
+		t.Fatalf("媒体/未知块内容不应进入文本: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), "input_file") || !strings.Contains(string(encoded), "unknown_part") {
+		t.Fatalf("应保留有界占位说明: %s", encoded)
 	}
 }
 

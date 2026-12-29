@@ -183,9 +183,13 @@ func convertResponsesInput(input any) ([]any, error) {
 					}},
 				})
 			case "function_call_output":
+				content, err := responsesToolResultBlocks(item["output"])
+				if err != nil {
+					return nil, err
+				}
 				pendingBlocks = append(pendingBlocks, map[string]any{
 					"type": "tool_result", "tool_use_id": item["call_id"],
-					"content": []any{map[string]any{"type": "text", "text": functionCallOutputText(item["output"])}},
+					"content": content,
 				})
 			default:
 				// reasoning 等 item 忽略
@@ -277,6 +281,10 @@ func responsesCompletion(stopReason any) (string, any) {
 	if stopReason == "max_tokens" {
 		return "incomplete", map[string]any{"reason": "max_output_tokens"}
 	}
+	if isContextWindowStopReason(stopReason) {
+		// 保留窗口耗尽的原始语义；客户端至少能区分「正常完成」与「未完成」。
+		return "incomplete", map[string]any{"reason": "model_context_window_exceeded"}
+	}
 	return "completed", nil
 }
 
@@ -353,6 +361,9 @@ func messageToResponsesOutput(message map[string]any) ([]any, bool) {
 // OpenAI Responses 允许 output 是字符串，也允许是内容块数组——Codex 在工具返回
 // 结构化内容时就会发数组。只做字符串断言会把整段工具输出静默变成空串，多轮工具
 // 上下文随之丢失（表现为模型「忘了」刚拿到的工具结果）。
+//
+// 仅用于无法按内容块解释的兜底形态（对象等）；数组形态由 responsesToolResultBlocks
+// 逐块转换，图片不会再被序列化成 JSON 文本。
 func functionCallOutputText(raw any) string {
 	switch v := raw.(type) {
 	case string:
@@ -414,6 +425,61 @@ func responsesUsage(raw any) map[string]any {
 	}
 }
 
+// responsesToolResultBlocks 把 function_call_output.output 转成 Anthropic tool_result
+// 的 content 块数组。
+//
+// Responses 的 output 可以是字符串，也可以是内容块数组（Codex 在工具返回图片或
+// 结构化内容时会发数组）。文本按原顺序保留；input_image 复用用户图片的
+// imageURLToBlock 生成 Anthropic image block；input_file 与未知块只给有界占位文本，
+// 绝不把 file_data 或 Base64 序列化进正文——否则一张工具截图会变成数万字符的 JSON
+// 文本送进上下文，既丢语义又浪费窗口。
+func responsesToolResultBlocks(raw any) ([]any, error) {
+	switch v := raw.(type) {
+	case nil:
+		return []any{map[string]any{"type": "text", "text": ""}}, nil
+	case string:
+		return []any{map[string]any{"type": "text", "text": v}}, nil
+	case []any:
+		blocks := make([]any, 0, len(v))
+		for _, part := range v {
+			p, ok := part.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch p["type"] {
+			case "", "input_text", "output_text", "text":
+				if text, _ := p["text"].(string); text != "" {
+					blocks = append(blocks, map[string]any{"type": "text", "text": text})
+				}
+			case "input_image":
+				imagePart := map[string]any{"image_url": map[string]any{"url": p["image_url"]}}
+				if inner, ok := p["image_url"].(map[string]any); ok {
+					imagePart = map[string]any{"image_url": inner}
+				}
+				block, err := imageURLToBlock(imagePart)
+				if err != nil {
+					return nil, &convertError{"function_call_output 的 input_image 无效: " + err.Error()}
+				}
+				blocks = append(blocks, block)
+			case "input_file":
+				blocks = append(blocks, map[string]any{
+					"type": "text", "text": "[input_file 内容未转发：网关不支持在工具结果中转发文件]",
+				})
+			default:
+				blocks = append(blocks, map[string]any{
+					"type": "text", "text": fmt.Sprintf("[不支持的 function_call_output 内容块: %s]", fmt.Sprint(p["type"])),
+				})
+			}
+		}
+		if len(blocks) == 0 {
+			blocks = append(blocks, map[string]any{"type": "text", "text": ""})
+		}
+		return blocks, nil
+	default:
+		return []any{map[string]any{"type": "text", "text": functionCallOutputText(raw)}}, nil
+	}
+}
+
 // ── HTTP 层 ──────────────────────────────────────────────────────────────────
 
 func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
@@ -424,6 +490,10 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if gateway.IsBodyTooLarge(err) {
+			gateway.WriteBodyTooLarge(w)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON", "invalid_request_error")
 		return
 	}
@@ -436,7 +506,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if !gateway.ModelAllowed(anthropicReq["model"]) {
 		writeError(w, http.StatusBadRequest,
 			"模型 "+gateway.AnyToString(anthropicReq["model"])+" 不在可用清單內，僅支持 "+
-				strings.Join(gateway.AvailableModels, ", "), "invalid_request_error")
+				strings.Join(gateway.PublishedModels(), ", "), "invalid_request_error")
 		return
 	}
 	gateway.NormalizeBody(anthropicReq, false)
@@ -472,6 +542,10 @@ func deliverResponsesJSON(w http.ResponseWriter, d gateway.Delivery, parallelToo
 	var payload map[string]any
 	if err := json.Unmarshal(buffered, &payload); err != nil {
 		writeError(w, http.StatusBadGateway, "上游响应不是合法 JSON", "invalid_upstream_response")
+		return nil
+	}
+	if isContextWindowStopReason(payload["stop_reason"]) && !messageHasContent(payload) {
+		writeContextWindowExceeded(w)
 		return nil
 	}
 	converted := ConvertResponsesResponse(payload)

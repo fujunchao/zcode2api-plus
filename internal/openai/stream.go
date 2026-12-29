@@ -70,6 +70,8 @@ type sseEncoder struct {
 	toolOrder    []*chatStreamTool
 	unprojected  unprojectedBlocks // 只占位、不投影的块（MCP / 内建服务端工具）
 	finished     bool
+	stopReason   string // message_delta 的原始终止原因（上下文超限需要延迟到 message_stop 决定收尾）
+	contentSeen  bool   // 是否已经输出正文/思考/工具调用
 	inputUsage   map[string]any // message_start 的 usage（input 系）
 	outputUsage  map[string]any // message_delta 的 usage（output）
 	includeUsage bool
@@ -199,12 +201,14 @@ func (e *sseEncoder) onContentBlockStart(payload map[string]any) error {
 		if text == "" {
 			return nil
 		}
+		e.contentSeen = true
 		key := "content"
 		if kind == "thinking" {
 			key = "reasoning_content"
 		}
 		return e.emit(chunk(e.id, e.model, map[string]any{key: text}, nil))
 	case "tool_use":
+		e.contentSeen = true
 	default:
 		return nil
 	}
@@ -246,6 +250,7 @@ func (e *sseEncoder) onContentBlockDelta(payload map[string]any) error {
 		if text == "" {
 			return nil
 		}
+		e.contentSeen = true
 		return e.emit(chunk(e.id, e.model, map[string]any{"content": text}, nil))
 	case "input_json_delta":
 		index, _ := payload["index"].(float64)
@@ -262,6 +267,7 @@ func (e *sseEncoder) onContentBlockDelta(payload map[string]any) error {
 		if partial == "" {
 			return nil
 		}
+		e.contentSeen = true
 		return e.emitToolArguments(tool, partial)
 	case "thinking_delta":
 		// 扩展思考增量 → reasoning_content（DeepSeek / GLM 系 OpenAI 兼容端点的
@@ -270,6 +276,7 @@ func (e *sseEncoder) onContentBlockDelta(payload map[string]any) error {
 		if text == "" {
 			return nil
 		}
+		e.contentSeen = true
 		return e.emit(chunk(e.id, e.model, map[string]any{"reasoning_content": text}, nil))
 	case "signature_delta":
 		// 思考签名仅供上游校验，属内部凭据，不向客户端暴露
@@ -286,10 +293,17 @@ func (e *sseEncoder) onMessageDelta(payload map[string]any) error {
 		e.outputUsage = mergeRawUsage(e.outputUsage, u)
 	}
 	deltaObj, _ := payload["delta"].(map[string]any)
-	if stringOf(deltaObj["stop_reason"]) == "" {
+	rawStop := stringOf(deltaObj["stop_reason"])
+	if rawStop == "" {
 		return nil // 纯 usage 更新不是终止信号
 	}
-	stopReason := mapStopReason(deltaObj["stop_reason"])
+	e.stopReason = rawStop
+	if isContextWindowStopReason(rawStop) {
+		// 先不 emit finish：等 message_stop 时按是否已有正文/工具决定
+		// 发错误 chunk 还是 finish_reason=length。
+		return nil
+	}
+	stopReason := mapStopReason(rawStop)
 	for _, tool := range e.toolOrder {
 		if err := e.flushToolInput(tool); err != nil {
 			return err
@@ -299,8 +313,27 @@ func (e *sseEncoder) onMessageDelta(payload map[string]any) error {
 }
 
 func (e *sseEncoder) onMessageStop() error {
+	if e.finished {
+		return nil
+	}
 	for _, tool := range e.toolOrder {
 		if err := e.flushToolInput(tool); err != nil {
+			return err
+		}
+	}
+	if isContextWindowStopReason(e.stopReason) && !e.contentSeen && len(e.toolOrder) == 0 {
+		// 空结果 + 上下文超限：送一个可识别的错误 chunk，而不是 finish_reason=stop
+		// 让客户端把本轮当成正常完成（4.2.3 客户端据此压缩会话后重试）。
+		e.finished = true
+		return e.emit(map[string]any{"error": map[string]any{
+			"message": contextWindowExceededMessage(),
+			"type":    "invalid_request_error",
+			"code":    "context_length_exceeded",
+		}})
+	}
+	if isContextWindowStopReason(e.stopReason) {
+		// 已有正文/工具调用：保留已交付内容，只把结束原因从默认的 stop 改成 length。
+		if err := e.emit(chunk(e.id, e.model, map[string]any{}, "length")); err != nil {
 			return err
 		}
 	}

@@ -100,6 +100,12 @@ func messageToOpenAI(message map[string]any) (map[string]any, []any) {
 // end_turn/stop_sequence → stop、max_tokens → length、tool_use → tool_calls、
 // refusal → content_filter；未列出的值按 stop 处理。
 func mapStopReason(v any) string {
+	// 上下文窗口耗尽不是正常结束：Chat 没有专门的 finish_reason，映射为 length
+	// （至少不让客户端当成 stop 正常完成）。空结果的情形在交付层直接转成
+	// 400 context_length_exceeded，见 context_window.go。
+	if isContextWindowStopReason(v) {
+		return "length"
+	}
 	switch s, _ := v.(string); s {
 	case "max_tokens":
 		return "length"

@@ -639,9 +639,22 @@ var (
 	// 均与 4.2.0 逐字节相同；API 路径、请求头/体、模型集合与 SDK 常量未变，故登记
 	// 4.2.1 → 3191 并切为默认。该结论来自静态全量逆向，未做 4.2.1 真机探针；启用
 	// memoryRoot 等动态 system 内容不在静态档案范围内（调用者自带时原样保留）。
-	// 回退：ZCODE_CLIENT_VERSION=4.2.0（3191 档案仍保留），或更旧的 4.1.2 / 4.0.0 /
-	// 3.19.1 / 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1。
-	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.1")
+	// 2026-12-29 复核 4.2.3：本机 4.2.3.14219 / 156d9bef 的默认三块 system（35 /
+	// 1,233 / 4,564 B）、Desktop Context 1,100 B、可选 total-tokens 版与中文回复提醒
+	// 均与 4.2.1 逐字节相同；API 路径、请求头/体、模型集合与 SDK 常量未变，故登记
+	// 4.2.3 → 3191 并切为默认。该结论来自静态全量逆向，未做 4.2.3 真机探针；启用
+	// memoryRoot 等动态 system 内容不在静态档案范围内（调用者自带时原样保留）。
+	// 回退：ZCODE_CLIENT_VERSION=4.2.1（3191 档案仍保留），或更旧的 4.2.0 / 4.1.2 /
+	// 4.0.0 / 3.19.1 / 3.18.2 / 3.18.0 / 3.17.2 / 3.17.1。
+	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.3")
+	// ZcodeEnabledModels 对外公布与管理端展示的启用模型集合（逗号分隔、大小写不敏感）。
+	//
+	// 2026-12-29 起 ZCode Start Plan 目录已用 GLM-5.4 / GLM-5.3-Flash 等取代 GLM-5.3，
+	// 生产 70 个 Start Plan 账号的额度快照均不含 GLM-5.3。默认只公布 glm-5.3-flash 与
+	// GLM-5.4，管理端不再渲染 GLM-5.3 的「可能已下架」卡片；支持清单与请求白名单仍保留
+	// GLM-5.3，Coding Plan / API Key 部署可设
+	// ZCODE_ENABLED_MODELS=glm-5.3-flash,GLM-5.3,GLM-5.4 显式加回。
+	ZcodeEnabledModels = env("ZCODE_ENABLED_MODELS", "glm-5.3-flash,GLM-5.4")
 	// ZcodeClientPlatform 复合平台串（`${裸平台}-${架构}`），供请求头 X-Platform 与
 	// 后台展示使用。默认值由 profile.go 的裸平台 / 架构派生，避免两处各写一份而漂移；
 	// ZCODE_CLIENT_PLATFORM 仍可单独覆盖（旧部署兼容）。
@@ -664,8 +677,15 @@ var (
 	UserAgent = env("UPSTREAM_USER_AGENT", "ZCode/"+ZcodeClientVersion)
 
 	// AppVersion 供 /meta 与后台展示；-go 后缀标识运行时版本。
-	AppVersion = "2.15.6-go"
+	AppVersion = "2.15.7-go"
 )
+
+// MaxBodyBytes 全局请求体大小上限（16 MiB）。
+//
+// 与 cmd/zcode2api 的 limitBody 共用，供各入口在解码超限时返回 413 并给出
+// 与上限一致的说明。客户端媒体总预算约 40 MiB，超过本上限时整包会被拒绝；
+// 不在这里提高上限，避免单个请求在解码与每账号重复序列化时放大内存占用。
+const MaxBodyBytes = 16 << 20
 
 // RiskSilentWindow 风控静默窗口的 Duration 形态。
 // 单一换算点：选号闸门（store.Select）、池状态统计、恢复护栏与请求级判定共用，

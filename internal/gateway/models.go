@@ -74,23 +74,28 @@ func ModelEntitlements(accounts []*model.Account, now time.Time) []ModelEntitlem
 	return entitlements
 }
 
-// EntitledModels 当前池内有权益的模型（顺序严格跟 AvailableModels）。
+// EntitledModels 当前池内有权益、且在公布集合内的模型（顺序严格跟 AvailableModels）。
 //
 // 收录条件是「有账号持有」**或**「有账号权益未知」。后者是混合池的常态——JWT 账号
 // 会刷额度，API Key 账号从不刷：把未知当「不含」会把 API Key 能用的模型从清单里
 // 藏掉（2026-11-24 评审）。已到期（Expired）不收录：那部分配额实际已作废。
 //
-// 一个都没有时退化为完整 AvailableModels：新装、还没刷新过额度快照的部署不能因为
+// 一个都没有时退化为完整 PublishedModels：新装、还没刷新过额度快照的部署不能因为
 // 没有快照就拿到空的 /v1/models——那会让客户端直接无法选模型。
 func EntitledModels(accounts []*model.Account, now time.Time) []string {
-	models := make([]string, 0, len(AvailableModels))
+	published := PublishedModels()
+	enabled := publishedModelSet()
+	models := make([]string, 0, len(published))
 	for _, entitlement := range ModelEntitlements(accounts, now) {
+		if !enabled[model.NormalizeModelName(entitlement.Model)] {
+			continue
+		}
 		if entitlement.Accounts > 0 || entitlement.Unknown > 0 {
 			models = append(models, entitlement.Model)
 		}
 	}
 	if len(models) == 0 {
-		return append([]string(nil), AvailableModels...)
+		return append([]string(nil), published...)
 	}
 	return models
 }
@@ -175,16 +180,20 @@ func DeterministicModelUnavailable(accounts []*model.Account, modelName string, 
 	return absent > 0
 }
 
-// SuggestedModels 池内当前有权益、且不等于 exclude 的模型（顺序跟 AvailableModels，
-// 大小写不敏感比较）。仅用于错误文案的「請改用 …」，因此没有权益时返回空列表而不是
-// 退化成完整清单：不能让错误文案推荐一个池子里同样没有的模型。
+// SuggestedModels 池内当前有权益、且在公布集合内、且不等于 exclude 的模型（顺序跟
+// AvailableModels，大小写不敏感比较）。仅用于错误文案的「請改用 …」，因此没有权益时
+// 返回空列表而不是退化成完整清单：不能让错误文案推荐一个池子里同样没有的模型。
 //
 // 只推 Accounts>0 的模型：权益未知（Unknown）与已到期（Expired）都不算「池里确实
 // 可用」，推荐过去照样会失败。
 func SuggestedModels(accounts []*model.Account, exclude string, now time.Time) []string {
 	skip := model.NormalizeModelName(exclude)
+	enabled := publishedModelSet()
 	suggested := make([]string, 0, len(AvailableModels))
 	for _, entitlement := range ModelEntitlements(accounts, now) {
+		if !enabled[model.NormalizeModelName(entitlement.Model)] {
+			continue
+		}
 		if entitlement.Accounts == 0 {
 			continue
 		}

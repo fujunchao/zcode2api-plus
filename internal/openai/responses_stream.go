@@ -353,6 +353,17 @@ func (e *responsesEncoder) onMessageStop() error {
 	if e.finished {
 		return nil
 	}
+	if isContextWindowStopReason(e.stopReason) && !e.hasContent() {
+		// 空结果 + 上下文超限：发 response.failed（error.code=context_length_exceeded），
+		// 不伪装成 response.completed，让客户端走压缩恢复而不是把空响应当成功。
+		for _, b := range e.items {
+			b.item["status"] = "incomplete"
+		}
+		e.finished = true
+		response := e.responseEnvelope("failed")
+		response["error"] = map[string]any{"code": "context_length_exceeded", "message": contextWindowExceededMessage()}
+		return e.emit("response.failed", map[string]any{"response": response})
+	}
 	status, _ := responsesCompletion(e.stopReason)
 	for i, b := range e.items {
 		itemStatus := "completed"
@@ -365,6 +376,22 @@ func (e *responsesEncoder) onMessageStop() error {
 	}
 	e.finished = true
 	return e.emit("response."+status, map[string]any{"response": e.responseEnvelope(status)})
+}
+
+// hasContent 报告是否已有实质输出：非空正文、非空推理文本或任何工具调用都算。
+// 只有推理元数据（thinking 文本为空）或空 text 块不算，属于「空结果」。
+func (e *responsesEncoder) hasContent() bool {
+	for _, b := range e.items {
+		switch b.kind {
+		case "text", "thinking":
+			if strings.TrimSpace(b.text.String()) != "" {
+				return true
+			}
+		case "tool_use":
+			return true
+		}
+	}
+	return false
 }
 
 // fail 通过终止事件交付失败，同时返回错误，避免引擎把中断串流累计为完整交付。

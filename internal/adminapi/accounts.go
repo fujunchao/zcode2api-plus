@@ -43,7 +43,7 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"gateway_key_set":        h.Store.GatewayKey() != "",
 		"quota_refresh_interval": h.Store.QuotaRefreshInterval(),
 		"quota_pool":             quotaPool,
-		"model_quotas":           model.SummarizeModelQuotas(accounts, gateway.AvailableModels),
+		"model_quotas":           model.SummarizeModelQuotas(accounts, gateway.PublishedModels()),
 	})
 }
 
@@ -70,9 +70,9 @@ func (h *Handler) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accounts":     views,
 		"stats":        stats,
-		"model_quotas": model.SummarizeModelQuotas(h.Store.ListAccounts(""), gateway.AvailableModels),
+		"model_quotas": model.SummarizeModelQuotas(h.Store.ListAccounts(""), gateway.PublishedModels()),
 		"providers":    store.Providers,
-		"models":       gateway.AvailableModels,
+		"models":       gateway.PublishedModels(),
 		"proxies":      h.Store.ListProxyProfiles(),
 		// 单号钉住状态（全局单值）：账号行据此显示「釘住 · 剩 N 分」。
 		"pinned": h.Store.PinnedAccount(now),

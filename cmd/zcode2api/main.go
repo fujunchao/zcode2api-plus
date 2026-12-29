@@ -56,7 +56,7 @@ const (
 	// 不设上限时一个超大 JSON 就能把进程撑爆，连带杀掉所有在途 SSE 串流。
 	// 16 MiB：足以容纳任何合理请求（含长上下文的多模态输入），同时把
 	// 「单个请求吃光内存」变成一次明确的拒绝。
-	maxBodyBytes = 16 << 20
+	maxBodyBytes = config.MaxBodyBytes
 	// maxHeaderBytes 请求头体积上限：默认 1 MiB 对 Cookie/Authorization 足够，
 	// 显式写小以缩小单连接可占用的内存。
 	maxHeaderBytes = 64 << 10

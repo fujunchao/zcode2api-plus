@@ -105,6 +105,14 @@ func TestZcodeSystemProfileFollowsClientVersion(t *testing.T) {
 			"You are an agent working with the user toward their goals",
 			1233, "aac4ba4cc7b555b3",
 		},
+		{
+			// 4.2.3（2026-12-29 本机安装静态核验）：默认三块 system 与 Desktop Context
+			// 与 4.2.1 逐字节相同，复用 3191；未做 4.2.3 真机探针。
+			"4.2.3", "3.19.1",
+			"You are ZCode, an interactive agent",
+			"You are an agent working with the user toward their goals",
+			1233, "aac4ba4cc7b555b3",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.version, func(t *testing.T) {

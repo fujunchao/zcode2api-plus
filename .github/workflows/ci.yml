@@ -333,15 +333,18 @@ jobs:
           docker compose config --quiet
           unset ZCODE_CLIENT_VERSION
           docker compose config --format json > "$RUNNER_TEMP/compose-version-default.json"
-          ZCODE_CLIENT_VERSION=4.2.1 docker compose config --format json > "$RUNNER_TEMP/compose-version-421.json"
+          ZCODE_CLIENT_VERSION=4.2.3 docker compose config --format json > "$RUNNER_TEMP/compose-version-423.json"
+          ZCODE_CLIENT_VERSION=4.2.1 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback-421.json"
           ZCODE_CLIENT_VERSION=4.2.0 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback-420.json"
           ZCODE_CLIENT_VERSION=4.1.2 docker compose config --format json > "$RUNNER_TEMP/compose-version-rollback-412.json"
+          ZCODE_ENABLED_MODELS=glm-5.3-flash,GLM-5.3,GLM-5.4 docker compose config --format json > "$RUNNER_TEMP/compose-models-all.json"
           python3 - "$RUNNER_TEMP" <<'PY'
           import json, pathlib, sys
           root = pathlib.Path(sys.argv[1])
           cases = {
-              "compose-version-default.json": "4.2.1",
-              "compose-version-421.json": "4.2.1",
+              "compose-version-default.json": "4.2.3",
+              "compose-version-423.json": "4.2.3",
+              "compose-version-rollback-421.json": "4.2.1",
               "compose-version-rollback-420.json": "4.2.0",
               "compose-version-rollback-412.json": "4.1.2",
           }
@@ -349,6 +352,10 @@ jobs:
               config = json.loads((root / name).read_text())
               actual = config["services"]["zcode2api"]["environment"]["ZCODE_CLIENT_VERSION"]
               assert actual == expected, f"{name}: {actual!r} != {expected!r}"
+          models_default = json.loads((root / "compose-version-default.json").read_text())["services"]["zcode2api"]["environment"]["ZCODE_ENABLED_MODELS"]
+          models_all = json.loads((root / "compose-models-all.json").read_text())["services"]["zcode2api"]["environment"]["ZCODE_ENABLED_MODELS"]
+          assert models_default == "glm-5.3-flash,GLM-5.4", models_default
+          assert models_all == "glm-5.3-flash,GLM-5.3,GLM-5.4", models_all
           PY
           ZCODE_PRESERVE_CLIENT_CONTEXT=false docker compose config --format json > "$RUNNER_TEMP/compose-context.json"
           python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c["services"]["zcode2api"]["environment"]["ZCODE_PRESERVE_CLIENT_CONTEXT"] == "false"' "$RUNNER_TEMP/compose-context.json"

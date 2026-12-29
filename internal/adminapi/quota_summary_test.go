@@ -14,7 +14,7 @@ func TestAccountsModelQuotasMatchStatusAndIgnoreFilters(t *testing.T) {
 	for _, path := range []string{"/admin/api/accounts", "/admin/api/status"} {
 		_, body := do(t, mux, st, http.MethodGet, path, nil)
 		quotas, ok := body["model_quotas"].([]any)
-		if !ok || len(quotas) != len(gateway.AvailableModels) {
+		if !ok || len(quotas) != len(gateway.PublishedModels()) {
 			t.Fatalf("空池也应返回两个模型: %s %v", path, body)
 		}
 	}
@@ -51,19 +51,23 @@ func TestAccountsModelQuotasMatchStatusAndIgnoreFilters(t *testing.T) {
 			t.Fatalf("账号池汇总不应随筛选分页改变: %s %d %v", query, code, body)
 		}
 		quotas := body["model_quotas"].([]any)
-		if num(t, quotas[0].(map[string]any)["remaining"]) != 1600 || num(t, quotas[1].(map[string]any)["total"]) != 200 {
-			t.Fatalf("应包含停用账号但排除归档账号: %v", quotas)
+		// 默认公布集合为 glm-5.3-flash 与 GLM-5.4：GLM-5.3 的额度不生成卡片，
+		// 停用账号的 flash 快照仍计入，归档账号排除。
+		flash, glm54 := quotas[0].(map[string]any), quotas[1].(map[string]any)
+		if flash["model"] != "glm-5.3-flash" || num(t, flash["remaining"]) != 1600 ||
+			glm54["model"] != "GLM-5.4" || num(t, glm54["accounts"]) != 0 || glm54["total"] != nil {
+			t.Fatalf("应包含停用账号但排除归档账号，且不展示 GLM-5.3: %v", quotas)
 		}
 	}
 	if _, err := st.Update(model.ProviderZai, activeID, func(a *model.Account) {
-		a.Quota["GLM-5.3"]["remaining"] = 0
+		a.Quota["GLM-5.3-Flash"]["remaining"] = 900
 	}); err != nil {
 		t.Fatal(err)
 	}
 	_, body := do(t, mux, st, http.MethodGet, "/admin/api/accounts", nil)
 	quotas := body["model_quotas"].([]any)
-	if num(t, quotas[1].(map[string]any)["remaining"]) != 70 || num(t, quotas[0].(map[string]any)["remaining"]) != 1600 {
-		t.Fatalf("额度快照更新后应独立更新模型汇总: %v", quotas)
+	if num(t, quotas[0].(map[string]any)["remaining"]) != 1700 {
+		t.Fatalf("额度快照更新后应实时反映到模型汇总: %v", quotas)
 	}
 	if billing.callCount() != 0 {
 		t.Fatal("列表汇总不得额外查询上游")
@@ -79,14 +83,14 @@ func TestStatusModelQuotas(t *testing.T) {
 			t.Fatalf("旧状态字段必须保留: %d %v", code, body)
 		}
 		quotas, ok := body["model_quotas"].([]any)
-		if !ok || len(quotas) != len(gateway.AvailableModels) {
+		if !ok || len(quotas) != len(gateway.PublishedModels()) {
 			t.Fatalf("空池也必须返回所有支持模型: %v", body)
 		}
 		return quotas
 	}
 	for i, raw := range read() {
 		q := raw.(map[string]any)
-		if q["model"] != gateway.AvailableModels[i] || q["total"] != nil || q["remaining"] != nil || q["used"] != nil || num(t, q["items"]) != 0 {
+		if q["model"] != gateway.PublishedModels()[i] || q["total"] != nil || q["remaining"] != nil || q["used"] != nil || num(t, q["items"]) != 0 {
 			t.Fatalf("空池不能显示为已耗尽: %v", q)
 		}
 	}
@@ -104,9 +108,10 @@ func TestStatusModelQuotas(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotas := read()
-	flash, base := quotas[0].(map[string]any), quotas[1].(map[string]any)
-	if num(t, flash["remaining"]) != 800 || num(t, flash["total"]) != 1000 || num(t, base["remaining"]) != 0 || num(t, base["total"]) != 100 {
-		t.Fatalf("单模型耗尽不得影响另一模型: %v", quotas)
+	flash, glm54 := quotas[0].(map[string]any), quotas[1].(map[string]any)
+	if num(t, flash["remaining"]) != 800 || num(t, flash["total"]) != 1000 ||
+		num(t, glm54["accounts"]) != 0 || glm54["total"] != nil {
+		t.Fatalf("默认公布集合只应展示 flash 与 GLM-5.4: %v", quotas)
 	}
 	// 汇总实时读取存储快照，不缓存旧总数，不发起额外计费查询。
 	if _, err := st.Update(model.ProviderZai, acc.ID, func(a *model.Account) {

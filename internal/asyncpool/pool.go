@@ -133,6 +133,10 @@ func (p *Pool) handleAsyncMessages(w http.ResponseWriter, r *http.Request) {
 
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if gateway.IsBodyTooLarge(err) {
+			gateway.WriteBodyTooLarge(w)
+			return
+		}
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{
 			"error": map[string]any{"message": "请求体不是合法 JSON", "type": "invalid_request"},
 		})
@@ -152,7 +156,7 @@ func (p *Pool) handleAsyncMessages(w http.ResponseWriter, r *http.Request) {
 		web.Warn("async", fmt.Sprintf("模型 %s 不在開放清單內，拒絕建票", modelName))
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{
 			"error": map[string]any{
-				"message": fmt.Sprintf("模型 %s 不在可用清單內，僅支持 %s", modelName, strings.Join(gateway.AvailableModels, ", ")),
+				"message": fmt.Sprintf("模型 %s 不在可用清單內，僅支持 %s", modelName, strings.Join(gateway.PublishedModels(), ", ")),
 				"type":    "model_not_allowed",
 			},
 		})

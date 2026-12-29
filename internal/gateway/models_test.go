@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"zcode2api/internal/config"
 	"zcode2api/internal/model"
 	"zcode2api/internal/store"
 )
@@ -108,8 +109,8 @@ func TestEntitledModelsFallsBackToFullList(t *testing.T) {
 			{Quota: map[string]map[string]any{"套餐": {"model": "glm-5.4", "remaining": float64(1)}}},
 			{},
 		}
-		if got := EntitledModels(accounts, now); !reflect.DeepEqual(got, AvailableModels) {
-			t.Fatalf("有权益未知的账号时三个模型都该保留: %v", got)
+		if got := EntitledModels(accounts, now); !reflect.DeepEqual(got, PublishedModels()) {
+			t.Fatalf("有权益未知的账号时公布清单内的模型都该保留: %v", got)
 		}
 	})
 
@@ -125,13 +126,41 @@ func TestEntitledModelsFallsBackToFullList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := EntitledModels(tc.accounts, now)
-			if !reflect.DeepEqual(got, AvailableModels) {
-				t.Fatalf("没有权益时应退回完整支持清单: %v", got)
+			if !reflect.DeepEqual(got, PublishedModels()) {
+				t.Fatalf("没有权益时应退回完整公布清单: %v", got)
 			}
-			// 退化结果是副本：调用方改返回值不能污染全局支持清单。
+			// 退化结果是副本：调用方改返回值不能污染全局公布清单。
 			got[0] = "mutated"
-			if AvailableModels[0] == "mutated" {
-				t.Fatal("退化结果必须是 AvailableModels 的副本")
+			if PublishedModels()[0] == "mutated" || AvailableModels[0] == "mutated" {
+				t.Fatal("退化结果必须是公布清单的副本")
+			}
+		})
+	}
+}
+
+// PublishedModels 默认只公布 Start Plan 当前仍提供的 glm-5.3-flash 与 GLM-5.4；
+// ZCODE_ENABLED_MODELS 可显式加回 GLM-5.3，未知项忽略，空值退回完整支持清单。
+func TestPublishedModels(t *testing.T) {
+	old := config.ZcodeEnabledModels
+	t.Cleanup(func() { config.ZcodeEnabledModels = old })
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"默认", "glm-5.3-flash,GLM-5.4", []string{"glm-5.3-flash", "GLM-5.4"}},
+		{"加回GLM-5.3", "GLM-5.3,glm-5.4", []string{"GLM-5.3", "GLM-5.4"}},
+		{"全部", "glm-5.3-flash,GLM-5.3,GLM-5.4", []string{"glm-5.3-flash", "GLM-5.3", "GLM-5.4"}},
+		{"顺序跟随支持清单", "GLM-5.4,glm-5.3-flash", []string{"glm-5.3-flash", "GLM-5.4"}},
+		{"忽略未知项", "glm-5.4,unknown-model", []string{"GLM-5.4"}},
+		{"空值回退全集", "", AvailableModels},
+		{"全部未知回退全集", "unknown-a,unknown-b", AvailableModels},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			config.ZcodeEnabledModels = tc.raw
+			if got := PublishedModels(); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("PublishedModels(%q) = %v, want %v", tc.raw, got, tc.want)
 			}
 		})
 	}
@@ -237,9 +266,16 @@ func TestSuggestedModels(t *testing.T) {
 		t.Fatalf("应排除被下架模型并保持支持清单顺序: %v", got)
 	}
 	// 大小写不敏感：请求侧 glm/GLM 两种写法都会出现。
-	if got := SuggestedModels(accounts, "GLM-5.4", now); !reflect.DeepEqual(got, []string{"glm-5.3-flash", "GLM-5.3"}) {
+	if got := SuggestedModels(accounts, "GLM-5.4", now); !reflect.DeepEqual(got, []string{"glm-5.3-flash"}) {
 		t.Fatalf("大小写不敏感排除应生效: %v", got)
 	}
+	// 默认公布集合不含 GLM-5.3，即使账号持有它也不会被推荐；显式启用后才推荐。
+	old := config.ZcodeEnabledModels
+	config.ZcodeEnabledModels = "glm-5.3-flash,GLM-5.3,GLM-5.4"
+	if got := SuggestedModels(accounts, "GLM-5.4", now); !reflect.DeepEqual(got, []string{"glm-5.3-flash", "GLM-5.3"}) {
+		t.Fatalf("显式启用 GLM-5.3 后应可推荐: %v", got)
+	}
+	config.ZcodeEnabledModels = old
 	if got := SuggestedModels(nil, "GLM-5.3", now); len(got) != 0 {
 		t.Fatalf("没有权益时不得推荐任何模型: %v", got)
 	}
@@ -285,8 +321,8 @@ func TestModelsEndpointIncludesUnknownEntitlements(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := modelIDs(t, f); !reflect.DeepEqual(got, AvailableModels) {
-		t.Fatalf("权益未知的账号应让三个模型都保留: %v", got)
+	if got := modelIDs(t, f); !reflect.DeepEqual(got, PublishedModels()) {
+		t.Fatalf("权益未知的账号应让公布清单内的模型都保留: %v", got)
 	}
 }
 
@@ -296,8 +332,21 @@ func TestModelsEndpointFallsBackForFreshPool(t *testing.T) {
 	if _, err := f.st.AddAccount(model.ProviderZai, "fresh", "sk-synthetic-fresh"); err != nil {
 		t.Fatal(err)
 	}
-	if got := modelIDs(t, f); !reflect.DeepEqual(got, AvailableModels) {
-		t.Fatalf("没有额度快照时应退回完整支持清单: %v", got)
+	if got := modelIDs(t, f); !reflect.DeepEqual(got, PublishedModels()) {
+		t.Fatalf("没有额度快照时应退回完整公布清单: %v", got)
+	}
+}
+
+// 账号仍持有 GLM-5.3 也不公布：默认公布集合已排除它，管理端与 /v1/models 保持一致。
+func TestModelsEndpointExcludesUnpublishedModel(t *testing.T) {
+	f := newFixture(t)
+	acc, err := f.st.AddAccount(model.ProviderZai, "legacy", "sk-synthetic-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setSnapshot(t, f.st, acc, map[string]float64{"glm-5.3-flash": 100, "GLM-5.3": 100, "GLM-5.4": 100})
+	if got := modelIDs(t, f); !reflect.DeepEqual(got, []string{"glm-5.3-flash", "GLM-5.4"}) {
+		t.Fatalf("默认不应公布 GLM-5.3: %v", got)
 	}
 }
 
