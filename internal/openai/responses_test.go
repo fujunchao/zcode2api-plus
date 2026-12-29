@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestResponsesConvertStringInput(t *testing.T) {
@@ -585,6 +586,72 @@ func TestResponsesToolResultBlocksSingleObject(t *testing.T) {
 	}
 	if !strings.Contains(string(fileEncoded), "input_file") {
 		t.Fatalf("应保留有界占位说明: %s", fileEncoded)
+	}
+}
+
+// 工具的业务对象也可能用 type 分类。沿实际输入转换链路确认业务字段与调用关联均未丢失。
+func TestResponsesToolResultPreservesBusinessType(t *testing.T) {
+	messages, err := convertResponsesInput([]any{
+		map[string]any{"type": "function_call", "call_id": "call_1", "name": "weather", "arguments": "{}"},
+		map[string]any{"type": "function_call_output", "call_id": "call_1",
+			"output": map[string]any{"type": "weather", "city": "北京", "temp": 28}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 {
+		t.Fatalf("应有一条工具调用和一条工具结果: %v", messages)
+	}
+	results := messages[1].(map[string]any)["content"].([]any)
+	if len(results) != 1 {
+		t.Fatalf("工具结果数量不符: %v", results)
+	}
+	result := results[0].(map[string]any)
+	if result["type"] != "tool_result" || result["tool_use_id"] != "call_1" {
+		t.Fatalf("工具结果关联丢失: %v", result)
+	}
+	blocks := result["content"].([]any)
+	if len(blocks) != 1 || blocks[0].(map[string]any)["type"] != "text" {
+		t.Fatalf("业务对象应保留为单个 JSON 文本块: %v", blocks)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(blocks[0].(map[string]any)["text"].(string)), &got); err != nil {
+		t.Fatalf("业务对象未保留为 JSON: %v", err)
+	}
+	if got["type"] != "weather" || got["city"] != "北京" || got["temp"] != float64(28) {
+		t.Fatalf("天气数据丢失: %v", got)
+	}
+}
+
+// 数组中的未知块只给简短提示，不能把嵌套对象、超长类型名或媒体数据展开为正文。
+func TestResponsesToolResultBoundsUnknownPartType(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind any
+	}{
+		{"超长字符串", strings.Repeat("x", 4096) + "synthetic-tail"},
+		{"多字节字符", strings.Repeat("图", 4096) + "synthetic-tail"},
+		{"嵌套对象", map[string]any{"nested": "synthetic-tail"}},
+		{"嵌套数组", []any{"synthetic-tail"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, err := responsesToolResultBlocks([]any{
+				map[string]any{"type": tc.kind, "file_data": "synthetic-payload"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(blocks) != 1 || blocks[0].(map[string]any)["type"] != "text" {
+				t.Fatal("未知块应生成一条提示")
+			}
+			text, _ := blocks[0].(map[string]any)["text"].(string)
+			if strings.TrimSpace(text) == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 256 {
+				t.Fatalf("占位提示应简短且编码有效，实际 %d 字节", len(text))
+			}
+			if strings.Contains(text, "synthetic-") {
+				t.Fatal("占位提示泄露了类型尾部、嵌套数据或文件内容")
+			}
+		})
 	}
 }
 

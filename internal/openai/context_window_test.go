@@ -2,11 +2,14 @@ package openai
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"zcode2api/internal/config"
 	"zcode2api/internal/gateway"
 )
 
@@ -53,8 +56,8 @@ func TestChatStreamContextWindowEmptyBecomesError(t *testing.T) {
 		``,
 	}, "\n")
 	var out strings.Builder
-	if err := reencodeSSE(strings.NewReader(upstream), false, func(s string) error { out.WriteString(s); return nil }); err != nil && !gateway.IsBusinessFailure(err) {
-		t.Fatal(err)
+	if err := reencodeSSE(strings.NewReader(upstream), false, func(s string) error { out.WriteString(s); return nil }); !gateway.IsBusinessFailure(err) {
+		t.Fatalf("空结果超限必须返回业务失败错误，实际为 %v", err)
 	}
 	got := out.String()
 	if !strings.Contains(got, `"code":"context_length_exceeded"`) || !strings.Contains(got, `"error"`) {
@@ -115,8 +118,8 @@ func TestResponsesStreamContextWindowEmptyBecomesFailed(t *testing.T) {
 		``,
 	}, "\n")
 	var events []string
-	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil && !gateway.IsBusinessFailure(err) {
-		t.Fatal(err)
+	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); !gateway.IsBusinessFailure(err) {
+		t.Fatalf("空结果超限必须返回业务失败错误，实际为 %v", err)
 	}
 	var failed map[string]any
 	for _, ev := range events {
@@ -138,6 +141,34 @@ func TestResponsesStreamContextWindowEmptyBecomesFailed(t *testing.T) {
 	details, _ := resp["incomplete_details"].(map[string]any)
 	if resp["status"] != "failed" || errObj["code"] != "context_length_exceeded" || details["reason"] != "context_length_exceeded" {
 		t.Fatalf("response.failed 错误码不符: %v", resp)
+	}
+}
+
+// 已收到超限原因但缺失 message_stop 时，补发的失败事件不能覆盖原始断流错误。
+func TestResponsesGracefulContextWindowPreservesUnexpectedEOF(t *testing.T) {
+	old := config.TruncateTerminal
+	config.TruncateTerminal = config.TruncateTerminalGraceful
+	t.Cleanup(func() { config.TruncateTerminal = old })
+	upstream := `event: message_start
+data: {"type":"message_start","message":{"id":"m1","model":"GLM-5.4"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"},"usage":{"output_tokens":0}}
+
+`
+	var out strings.Builder
+	err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error {
+		out.WriteString(ev)
+		return nil
+	}, true)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || gateway.IsBusinessFailure(err) {
+		t.Fatalf("缺失 message_stop 应保留原始断流错误，实际为 %v", err)
+	}
+	got := out.String()
+	if strings.Count(got, "event: response.failed\n") != 1 ||
+		strings.Contains(got, "event: response.completed\n") ||
+		strings.Contains(got, "event: response.incomplete\n") {
+		t.Fatalf("补齐流结尾时应只发送一次 response.failed 作为终态，实际为 %s", got)
 	}
 }
 
@@ -264,8 +295,8 @@ func TestResponsesStreamContextWindowOnlyReasoningMetadataBecomesFailed(t *testi
 		``,
 	}, "\n")
 	var events []string
-	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil && !gateway.IsBusinessFailure(err) {
-		t.Fatal(err)
+	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); !gateway.IsBusinessFailure(err) {
+		t.Fatalf("仅含推理元数据时超限必须返回业务失败错误，实际为 %v", err)
 	}
 	var failed map[string]any
 	for _, ev := range events {
