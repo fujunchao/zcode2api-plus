@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"zcode2api/internal/config"
 	"zcode2api/internal/gateway"
@@ -425,6 +426,23 @@ func responsesUsage(raw any) map[string]any {
 	}
 }
 
+// 只展示简短的类型名。整段保留或省略，避免把多字节字符切断。
+func validToolPartName(kind string) bool {
+	if kind == "" || len(kind) > 64 {
+		return false
+	}
+	return strings.IndexFunc(kind, unicode.IsControl) < 0
+}
+
+func unsupportedToolPartText(raw any) string {
+	const fallback = "[不支持的 function_call_output 内容块]"
+	kind, ok := raw.(string)
+	if !ok || !validToolPartName(kind) {
+		return fallback
+	}
+	return "[不支持的 function_call_output 内容块: " + kind + "]"
+}
+
 // responsesToolResultBlocks 把 function_call_output.output 转成 Anthropic tool_result
 // 的 content 块数组。
 //
@@ -470,7 +488,7 @@ func responsesToolResultBlocks(raw any) ([]any, error) {
 				})
 			default:
 				blocks = append(blocks, map[string]any{
-					"type": "text", "text": fmt.Sprintf("[不支持的 function_call_output 内容块: %s]", fmt.Sprint(p["type"])),
+					"type": "text", "text": unsupportedToolPartText(p["type"]),
 				})
 			}
 		}
@@ -479,12 +497,30 @@ func responsesToolResultBlocks(raw any) ([]any, error) {
 		}
 		return blocks, nil
 	case map[string]any:
-		// 单对象形态：带 type 的按一个内容块走数组转换（避免 image/file 对象落进 JSON
-		// 兜底把 Base64 送进正文）；没有 type 的普通对象保持旧 JSON 文本兜底。
-		if _, isPart := v["type"]; !isPart {
-			return []any{map[string]any{"type": "text", "text": functionCallOutputText(raw)}}, nil
+		// 单对象也可能只是工具返回的业务数据（如 type=weather）。
+		// 显式媒体字段优先按内容块处理，避免未知媒体被整个序列化。
+		rawKind, typed := v["type"]
+		kind := stringOf(rawKind)
+		switch kind {
+		case "input_text", "output_text", "text", "input_image", "input_file":
+			return responsesToolResultBlocks([]any{v})
 		}
-		return responsesToolResultBlocks([]any{v})
+		_, hasImage := v["image_url"]
+		_, hasFile := v["file_data"]
+		_, hasData := v["data"]
+		inlineMedia := hasData && (kind == "image" || kind == "file" || kind == "audio" || kind == "video")
+		if hasImage || hasFile || inlineMedia || (typed && !validToolPartName(kind)) {
+			return []any{map[string]any{"type": "text", "text": unsupportedToolPartText(rawKind)}}, nil
+		}
+		if !typed {
+			return []any{map[string]any{"type": "text", "text": functionCallOutputText(v)}}, nil
+		}
+		// 业务对象的 text 也只是一个字段，不能因此省略其余字段。
+		text, err := marshalCompact(v)
+		if err != nil {
+			return nil, &convertError{"工具结果对象无法转换为 JSON"}
+		}
+		return []any{map[string]any{"type": "text", "text": text}}, nil
 	default:
 		return []any{map[string]any{"type": "text", "text": functionCallOutputText(raw)}}, nil
 	}

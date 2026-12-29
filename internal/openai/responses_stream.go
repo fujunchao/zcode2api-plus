@@ -420,8 +420,9 @@ func (e *responsesEncoder) fail(cause error) error {
 		}
 	}
 	if config.TruncateTerminal == config.TruncateTerminalGraceful && e.canFinishGracefully() {
-		// 复用正常收尾，补齐每个输出项目的 done 事件；仍返回原始错误供引擎记账。
-		if err := e.onMessageStop(); err != nil {
+		// 补写终态可能同时报告上下文超限。真实断流仍是本次失败的原因，
+		// 只有向下游写出失败时才返回写错误。
+		if err := e.onMessageStop(); err != nil && !gateway.IsBusinessFailure(err) {
 			return err
 		}
 		return cause

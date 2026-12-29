@@ -170,6 +170,18 @@ data: {"type":"message_delta","delta":{"stop_reason":"model_context_window_excee
 		strings.Contains(got, "event: response.incomplete\n") {
 		t.Fatalf("补齐流结尾时应只发送一次 response.failed 作为终态，实际为 %s", got)
 	}
+
+	// 补写本身失败时仍要让上层看到下游写错误。
+	writeErr := errors.New("合成下游写错误")
+	err = reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error {
+		if strings.HasPrefix(ev, "event: response.failed\n") {
+			return writeErr
+		}
+		return nil
+	}, true)
+	if !errors.Is(err, writeErr) {
+		t.Fatalf("应保留终态写错误，实际为 %v", err)
+	}
 }
 
 func TestResponsesStreamContextWindowWithContentIsIncomplete(t *testing.T) {

@@ -11,13 +11,12 @@ Z.AI ZCode Coding Plan → OpenAI/Anthropic 兼容網關（**Go 版，現為主�
 统计采用非归档账号的最近上游快照（含停用、冷却及失效账号），并非当前可调度额度；
 未获取数据与额度为零分别展示。升级无需数据库迁移。
 
-> **模型按当前权益公布（2.15.1-go 起）**：`GET /v1/models` 只列出当前账号池里至少有一个账号
-> 持有额度的模型；当某模型已从官方目录移除、池内没有任何账号持有它的权益时，请求会直接返回
-> `400 model_not_available` 并提示可用的替代模型，而不是 503 让客户端与中转层把它当临时故障反复重试。
+> **模型按当前权益公布**。在配置的公布范围内，`GET /v1/models` 保留有权益或权益未知的模型。
+> 无快照时返回配置的公布清单。已有确定快照且所有公布模型均不在套餐内或已过期时，返回空数组。
 > 2026-11-24 起 ZCode Start Plan 目录已用 GLM-5.4 取代 GLM-5.3（Coding Plan 目录仍列 GLM-5.3）。
 > 2026-12-29 起默认公布集合只含 `glm-5.3-flash` 与 `GLM-5.4`（`ZCODE_ENABLED_MODELS` 可配），
-> 因此 Start Plan 部署的 `/v1/models` 与管理端不再展示 GLM-5.3；直接请求 `GLM-5.3` 仍会得到
-> `400 model_not_available` 并建议替代模型。Coding Plan / API Key 部署如需加回，设
+> 因此默认清单与管理端不展示 GLM-5.3。当确认所有非归档账号均无该模型权益时，同步请求返回
+> `400 model_not_available`。Coding Plan / API Key 部署如需加回，设
 > `ZCODE_ENABLED_MODELS=glm-5.3-flash,GLM-5.3,GLM-5.4` 即可，无需改代码或发版。
 > `ZCODE_ENABLED_MODELS` 只控制公布/展示与替代建议，**不是请求访问权限**；请求是否可用仍由账号权益决定。
 
@@ -32,7 +31,7 @@ Z.AI ZCode Coding Plan → OpenAI/Anthropic 兼容網關（**Go 版，現為主�
 | `POST /v1/chat/completions` | OpenAI Chat | 本地轉換為 Anthropic Messages，含工具調用 |
 | `POST /v1/responses` | OpenAI Responses | 服務 Codex CLI（無狀態模式；`previous_response_id` 返回 400） |
 | `POST /async/v1/messages` | Anthropic 異步 | ticket + keepalive + 流中斷語義 |
-| `GET /v1/models` | 雙兼容超集 | Anthropic 與 OpenAI 形態字段並存；僅列當前賬號池有權益的模型 |
+| `GET /v1/models` | 雙兼容超集 | Anthropic 與 OpenAI 形態字段並存；按公布范围和模型权益筛选 |
 | `/admin/*` | — | 內嵌 React 管理後台 |
 
 對外三種請求格式，內部統一走 Anthropic Messages 上游管道：選號循環、驗證碼求解、
@@ -87,6 +86,9 @@ HTTP 200 并正常结束，隔离候选网关的 Messages 流式与无副作用�
 `v2.15.7-go` 默认客户端声明切到 `4.2.3`；同时修复 Responses 工具结果图片块、请求体超限 413、
 上下文超限结束原因识别，并默认不再公布已下架的 GLM-5.3。详见
 [v2.15.7-go 发布说明](docs/releases/v2.15.7-go.md)。
+
+`v2.15.9-go` 修复了工具结果中带 `type` 的业务对象丢失字段的问题，限制了未知内容块的提示长度，
+并在 Responses 补齐流结尾时保留原始断流错误。详见 [v2.15.9-go 发布说明](docs/releases/v2.15.9-go.md)。
 
 `v2.15.8-go` 是 4.2.3 兼容性补丁：Responses 流式 `response.failed` 补 `incomplete_details.reason`
 供 ZCode 识别并触发自动压缩；工具结果支持字符串数组与单对象内容块；`/v1/models` 在已有确定快照

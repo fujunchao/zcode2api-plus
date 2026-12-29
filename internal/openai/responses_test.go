@@ -623,6 +623,36 @@ func TestResponsesToolResultPreservesBusinessType(t *testing.T) {
 	}
 }
 
+func TestResponsesToolResultBusinessTextAndMedia(t *testing.T) {
+	blocks, err := responsesToolResultBlocks(map[string]any{
+		"type": "天气", "text": "晴", "temp": 28,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(blocks[0].(map[string]any)["text"].(string)), &data); err != nil ||
+		data["type"] != "天气" || data["text"] != "晴" || data["temp"] != float64(28) {
+		t.Fatalf("含 text 的业务数据应保留全部字段: %v", blocks)
+	}
+
+	for _, media := range []map[string]any{
+		{"type": "unknown_file", "file_data": "synthetic-file"},
+		{"type": "image", "data": "synthetic-image", "mimeType": "image/png"},
+		{"type": "unknown_image", "image_url": "data:image/png;base64,synthetic-img"},
+		{"file_data": "synthetic-file"},
+	} {
+		got, err := responsesToolResultBlocks(media)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, _ := json.Marshal(got)
+		if strings.Contains(string(encoded), "synthetic-") || !strings.Contains(string(encoded), "不支持") {
+			t.Fatalf("未识别的媒体应只输出占位提示: %s", encoded)
+		}
+	}
+}
+
 // 数组中的未知块只给简短提示，不能把嵌套对象、超长类型名或媒体数据展开为正文。
 func TestResponsesToolResultBoundsUnknownPartType(t *testing.T) {
 	for _, tc := range []struct {
@@ -631,6 +661,7 @@ func TestResponsesToolResultBoundsUnknownPartType(t *testing.T) {
 	}{
 		{"超长字符串", strings.Repeat("x", 4096) + "synthetic-tail"},
 		{"多字节字符", strings.Repeat("图", 4096) + "synthetic-tail"},
+		{"控制字符", "fake\nsynthetic-tail"},
 		{"嵌套对象", map[string]any{"nested": "synthetic-tail"}},
 		{"嵌套数组", []any{"synthetic-tail"}},
 	} {
