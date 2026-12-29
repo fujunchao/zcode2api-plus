@@ -64,7 +64,8 @@
 
 ### 4.1 分支 CI
 
-（待 CI 完成后补充）
+- 分支 `codex/zcode-4.2.3-compat-fixes` 提交 `53c27a6` 的 `ci` 工作流全绿（[run 52534431298](https://github.com/fujunchao/zcode2api-plus/actions/runs/52534431298)）。
+- 首轮 [run 52533695572](https://github.com/fujunchao/zcode2api-plus/actions/runs/52533695572)（提交 `af8284b`）的 test / test-race 失败：三个编码器单测仍要求 `reencodeSSE` / `reencodeResponsesSSE` 返回 nil，未接受新增的业务失败错误；提交 `53c27a6` 调整断言后复验全绿。
 
 ### 4.2 发布
 
