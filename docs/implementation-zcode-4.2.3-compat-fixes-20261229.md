@@ -69,11 +69,24 @@
 
 ### 4.2 发布
 
-（待发布完成后补充）
+- tag `v2.15.8-go` 指向 `06bab4c`；[release run 52535391164](https://github.com/fujunchao/zcode2api-plus/actions/runs/52535391164) 成功：validate 全绿、5 平台 build 成功、image 推送成功。
+- Release 5 个附件已上传；镜像 `ghcr.io/fujunchao/zcode2api-plus:2.15.8-go`，digest `sha256:e074686d2b9d69b9e4c35f0d2d28b1bc0f13a9b22ce19092a853d3e269898925`。
 
 ### 4.3 生产部署与验证
 
-（待部署完成后补充）
+- 变更前（2026-12-29 22:00 CST）：`zcode2api` 2.15.7-go healthy、restarts=0、镜像 `sha256:537272c6…`、Compose SHA256 `6ad020f0…`。
+- 备份：`docker-compose.yml.backup-v2.15.8-20261229T140038Z`（SHA256 `6ad020f0…`）；仅把镜像标签 `2.15.7-go → 2.15.8-go`，新 Compose SHA256 `88792c73…`；未改环境变量、数据卷或账号库。
+- 重建后：容器 healthy、restarts=0、`/meta={"version":"2.15.8-go"}`；启动摘要 `version=4.2.3 version_status=valid system_profile=3.19.1 system_profile_exact=true upstream_user_agent_override=false`。
+- 真机探针：`glm-5.3-flash` 200（1,285 ms）；`GLM-5.4`（账号 annlvt，`--max-tokens 128`）200（2,448 ms）。
+- `GET /v1/models`：200，`["glm-5.3-flash","GLM-5.4"]`；管理端 `model_quotas` 仅这两项（各 accounts=70、snapshot_accounts=70），无 GLM-5.3。
+- `POST /v1/messages model=GLM-5.3`：400 `model_not_available`，建议 `glm-5.3-flash、GLM-5.4`。
+- 17 MiB 请求体：413 `request_too_large`（339 ms）。
+- Responses 工具回图：合成 PNG（短码 K7Q2）经 `function_call_output.output[]` 发送 → 200，回复 `K7Q2`（2,543 ms）。
+- P1-2 字符串数组：`function_call_output.output=["ALPHA-ONE","BRAVO-TWO"]` → 200，回复 `ALPHA-ONE BRAVO-TWO`（1,680 ms），两段均保留。
+- 普通用户图对照：64/128/256 token 时 GLM-5.3-Flash 把预算耗尽在推理、最终文本为空（响应 `incomplete/max_output_tokens`，推理摘要中已读出 K7Q2）；512/1024 token 时 200 且回复 `K7Q2`。这是推理模型的小预算行为，不是网关回归。
+- new-api：渠道 4 mapping 仍为 `glm-5.3→GLM-5.4`；经 new-api 发 `glm-5.3` 返回 200，响应 `model=glm-5.4`。
+- 部署后日志无 `ERR` / `panic` / 上游 5xx / 断流错误；容器内存约 212 MiB。
+- P1-1（ZCode 识别 `incomplete_details.reason`）与 P2-2（业务失败记账）由 CI 单测/模拟上游覆盖；生产未构造真实大上下文请求。
 
 ## 5. 回滚
 
