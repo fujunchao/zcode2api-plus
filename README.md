@@ -19,6 +19,7 @@ Z.AI ZCode Coding Plan → OpenAI/Anthropic 兼容網關（**Go 版，現為主�
 > 因此 Start Plan 部署的 `/v1/models` 与管理端不再展示 GLM-5.3；直接请求 `GLM-5.3` 仍会得到
 > `400 model_not_available` 并建议替代模型。Coding Plan / API Key 部署如需加回，设
 > `ZCODE_ENABLED_MODELS=glm-5.3-flash,GLM-5.3,GLM-5.4` 即可，无需改代码或发版。
+> `ZCODE_ENABLED_MODELS` 只控制公布/展示与替代建议，**不是请求访问权限**；请求是否可用仍由账号权益决定。
 
 > 📦 歷史沿革：本項目原為 Python 實現，現已由 Go 重寫版取代成為主線。
 > Python 舊版保留在 [`python-legacy`](../../tree/python-legacy) 分支（僅歸檔維護，不再更新）。
@@ -86,6 +87,11 @@ HTTP 200 并正常结束，隔离候选网关的 Messages 流式与无副作用�
 `v2.15.7-go` 默认客户端声明切到 `4.2.3`；同时修复 Responses 工具结果图片块、请求体超限 413、
 上下文超限结束原因识别，并默认不再公布已下架的 GLM-5.3。详见
 [v2.15.7-go 发布说明](docs/releases/v2.15.7-go.md)。
+
+`v2.15.8-go` 是 4.2.3 兼容性补丁：Responses 流式 `response.failed` 补 `incomplete_details.reason`
+供 ZCode 识别并触发自动压缩；工具结果支持字符串数组与单对象内容块；`/v1/models` 在已有确定快照
+且无可用权益时返回空列表；流式业务失败按失败记账但不计线路断流。详见
+[v2.15.8-go 发布说明](docs/releases/v2.15.8-go.md)。
 
 `v2.15.6-go` 修的是订阅拉取超时（10s → 30s 并重试一次），不改协议与配置，详见
 [v2.15.6-go 发布说明](docs/releases/v2.15.6-go.md)。

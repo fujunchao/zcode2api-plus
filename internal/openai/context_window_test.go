@@ -135,7 +135,8 @@ func TestResponsesStreamContextWindowEmptyBecomesFailed(t *testing.T) {
 	}
 	resp, _ := failed["response"].(map[string]any)
 	errObj, _ := resp["error"].(map[string]any)
-	if resp["status"] != "failed" || errObj["code"] != "context_length_exceeded" {
+	details, _ := resp["incomplete_details"].(map[string]any)
+	if resp["status"] != "failed" || errObj["code"] != "context_length_exceeded" || details["reason"] != "context_length_exceeded" {
 		t.Fatalf("response.failed 错误码不符: %v", resp)
 	}
 }
@@ -190,8 +191,8 @@ func TestResponsesStreamContextWindowWithContentIsIncomplete(t *testing.T) {
 func TestChatNonStreamContextWindow(t *testing.T) {
 	empty := `{"id":"m1","model":"GLM-5.4","content":[],"stop_reason":"model_context_window_exceeded"}`
 	rec := httptest.NewRecorder()
-	if err := deliverJSON(rec, gateway.Delivery{Body: strings.NewReader(empty)}); err != nil {
-		t.Fatal(err)
+	if err := deliverJSON(rec, gateway.Delivery{Body: strings.NewReader(empty)}); !gateway.IsBusinessFailure(err) {
+		t.Fatalf("空结果应返回业务失败错误以便记账: %v", err)
 	}
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"context_length_exceeded"`) {
 		t.Fatalf("空结果应 400 context_length_exceeded: %d %s", rec.Code, rec.Body.String())
@@ -210,8 +211,8 @@ func TestChatNonStreamContextWindow(t *testing.T) {
 func TestResponsesNonStreamContextWindow(t *testing.T) {
 	empty := `{"id":"m1","model":"GLM-5.4","content":[],"stop_reason":"model_context_window_exceeded"}`
 	rec := httptest.NewRecorder()
-	if err := deliverResponsesJSON(rec, gateway.Delivery{Body: strings.NewReader(empty)}, true); err != nil {
-		t.Fatal(err)
+	if err := deliverResponsesJSON(rec, gateway.Delivery{Body: strings.NewReader(empty)}, true); !gateway.IsBusinessFailure(err) {
+		t.Fatalf("空结果应返回业务失败错误以便记账: %v", err)
 	}
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"context_length_exceeded"`) {
 		t.Fatalf("空结果应 400 context_length_exceeded: %d %s", rec.Code, rec.Body.String())
@@ -237,4 +238,107 @@ func TestChatUpstreamContextErrorCodePreserved(t *testing.T) {
 	if status != http.StatusBadRequest || !strings.Contains(body, "context_length_exceeded") {
 		t.Fatalf("上游 400 的 context 错误码应保留: %d %s", status, body)
 	}
+}
+
+// 仅推理元数据（thinking 文本为空）不算有内容：仍应发 response.failed，且
+// incomplete_details.reason 必须是 ZCode 4.2.3 能识别的 context_length_exceeded。
+func TestResponsesStreamContextWindowOnlyReasoningMetadataBecomesFailed(t *testing.T) {
+	upstream := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"m1","model":"GLM-5.4","usage":{"input_tokens":5}}}`,
+		``,
+		`event: content_block_start`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		``,
+		`event: content_block_delta`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}`,
+		``,
+		`event: content_block_stop`,
+		`data: {"type":"content_block_stop","index":0}`,
+		``,
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"},"usage":{"output_tokens":0}}`,
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+	var events []string
+	if err := reencodeResponsesSSE(strings.NewReader(upstream), func(ev string) error { events = append(events, ev); return nil }, true); err != nil {
+		t.Fatal(err)
+	}
+	var failed map[string]any
+	for _, ev := range events {
+		if strings.Contains(ev, "event: response.completed") || strings.Contains(ev, "event: response.incomplete") {
+			t.Fatalf("仅推理元数据应走 response.failed，不应发 %s", ev)
+		}
+		if strings.Contains(ev, "event: response.failed") {
+			data := strings.TrimPrefix(strings.SplitN(ev, "\n", 2)[1], "data: ")
+			if err := json.Unmarshal([]byte(data), &failed); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if failed == nil {
+		t.Fatalf("缺少 response.failed: %v", events)
+	}
+	resp, _ := failed["response"].(map[string]any)
+	details, _ := resp["incomplete_details"].(map[string]any)
+	if details["reason"] != "context_length_exceeded" {
+		t.Fatalf("incomplete_details.reason 不符: %v", resp)
+	}
+}
+
+// 流式上下文超限已向客户端发出错误事件，但请求统计必须按失败记账；不得累计
+// 账号断流/线路回避，同时 UsageComplete 时仍累计实际用量。
+func TestContextWindowStreamIsBusinessFailureNotTruncation(t *testing.T) {
+	sse := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"m1","model":"GLM-5.4","usage":{"input_tokens":5}}}`,
+		``,
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"},"usage":{"output_tokens":0}}`,
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+	assert := func(t *testing.T, f *fixture, label string) {
+		t.Helper()
+		snap := f.st.Requests.Snapshot()
+		if snap.Failed < 1 || snap.Succeeded != 0 {
+			t.Fatalf("%s: 业务失败应记失败: %+v", label, snap)
+		}
+		accounts := f.st.ListAccounts("")
+		if len(accounts) == 0 {
+			t.Fatalf("%s: 缺少账号", label)
+		}
+		acc := accounts[0]
+		if acc.StreamTruncateCount != 0 || acc.TruncateAvoidUntil != 0 {
+			t.Fatalf("%s: 业务失败不得记断流: %+v", label, acc)
+		}
+		if acc.TotalInputTokens != 5 {
+			t.Fatalf("%s: 已完成 usage 仍应累计: in=%d", label, acc.TotalInputTokens)
+		}
+	}
+
+	t.Run("chat", func(t *testing.T) {
+		f := newFixture(t)
+		f.setResponder(func(int) (int, string, string) { return http.StatusOK, "text/event-stream", sse })
+		status, body := f.postChat(t, "sk-test", `{"model":"GLM-5.4","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		if status != http.StatusOK || !strings.Contains(body, "context_length_exceeded") {
+			t.Fatalf("Chat 流式应返回错误 chunk: %d %s", status, body)
+		}
+		assert(t, f, "chat")
+	})
+
+	t.Run("responses", func(t *testing.T) {
+		f := newFixture(t)
+		f.setResponder(func(int) (int, string, string) { return http.StatusOK, "text/event-stream", sse })
+		status, body := post(f, t, "sk-test", `{"model":"GLM-5.4","stream":true,"input":"hi"}`)
+		if status != http.StatusOK || !strings.Contains(body, "response.failed") || !strings.Contains(body, `"reason":"context_length_exceeded"`) {
+			t.Fatalf("Responses 流式应返回 response.failed 与可识别 reason: %d %s", status, body)
+		}
+		assert(t, f, "responses")
+	})
 }

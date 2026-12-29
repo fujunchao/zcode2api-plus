@@ -529,6 +529,77 @@ func TestResponsesToolResultBlocksKeepsMediaOutOfText(t *testing.T) {
 	}
 }
 
+// 数组里直接放字符串的兼容输入必须保留：旧 functionCallOutputText 会保留两段，
+// 新实现不能因为元素不是对象就静默丢掉。
+func TestResponsesToolResultBlocksAcceptsStringArray(t *testing.T) {
+	blocks, err := responsesToolResultBlocks([]any{"第一段结果", "第二段结果"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 {
+		t.Fatalf("字符串数组应保留两段: %v", blocks)
+	}
+	if blocks[0].(map[string]any)["text"] != "第一段结果" || blocks[1].(map[string]any)["text"] != "第二段结果" {
+		t.Fatalf("字符串数组内容丢失: %v", blocks)
+	}
+}
+
+func TestResponsesToolResultBlocksMixedArray(t *testing.T) {
+	blocks, err := responsesToolResultBlocks([]any{
+		"说明文字",
+		map[string]any{"type": "input_image", "image_url": "data:image/png;base64,QUJD"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].(map[string]any)["type"] != "text" || blocks[1].(map[string]any)["type"] != "image" {
+		t.Fatalf("混合数组应保留文本与图片顺序: %v", blocks)
+	}
+}
+
+// 单对象形态（不是数组）同样要按内容块处理，不能把 image/file 对象 JSON 序列化。
+func TestResponsesToolResultBlocksSingleObject(t *testing.T) {
+	blocks, err := responsesToolResultBlocks(map[string]any{
+		"type": "input_image", "image_url": "data:image/png;base64,QUJD",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 1 || blocks[0].(map[string]any)["type"] != "image" {
+		t.Fatalf("单对象图片应转 image block: %v", blocks)
+	}
+	encoded, _ := json.Marshal(blocks)
+	if strings.Contains(string(encoded), "input_image") || strings.Contains(string(encoded), "image_url") {
+		t.Fatalf("单对象图片不应退化成 JSON 文本: %s", encoded)
+	}
+
+	fileBlocks, err := responsesToolResultBlocks(map[string]any{
+		"type": "input_file", "file_data": "data:application/pdf;base64,QUJDREVGRw==",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileEncoded, _ := json.Marshal(fileBlocks)
+	if strings.Contains(string(fileEncoded), "QUJDREVGRw") || strings.Contains(string(fileEncoded), "file_data") {
+		t.Fatalf("单对象文件不应泄露 Base64: %s", fileEncoded)
+	}
+	if !strings.Contains(string(fileEncoded), "input_file") {
+		t.Fatalf("应保留有界占位说明: %s", fileEncoded)
+	}
+}
+
+// 没有 type 的普通对象保留旧 JSON 文本兜底（结构化工具输出）。
+func TestResponsesToolResultBlocksPlainObjectFallback(t *testing.T) {
+	blocks, err := responsesToolResultBlocks(map[string]any{"city": "台北", "temp": 28})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(blocks)
+	if !strings.Contains(string(encoded), "台北") || !strings.Contains(string(encoded), "28") {
+		t.Fatalf("普通对象应保留 JSON 文本兜底: %s", encoded)
+	}
+}
+
 // Responses 的 input_tokens 必须并入缓存两系，并暴露 input_tokens_details：
 // Codex 正是按 cached_tokens 判断上下文压缩时机的。
 func TestResponsesUsageIncludesCacheTokens(t *testing.T) {

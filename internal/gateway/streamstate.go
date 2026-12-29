@@ -39,6 +39,29 @@ func IsUpstreamErrorEvent(err error) bool {
 	return errors.As(err, &target)
 }
 
+// BusinessFailureError 交付层已向客户端写出可识别的业务错误事件（例如上下文窗口
+// 耗尽），但本次请求仍应按失败记账。
+//
+// 与 UpstreamErrorEvent 的区别：它不是上游 error 事件，而是网关根据 stop_reason
+// 主动映射的业务结论；与线路断流同样必须分开——不得累计账号断流、写回避期或推高
+// 线路连击。用量在 UsageComplete 时仍照常累计，请求统计按失败结算。
+type BusinessFailureError struct {
+	Message string
+}
+
+func (e *BusinessFailureError) Error() string { return "业务失败: " + e.Message }
+
+// NewBusinessFailureError 构造业务失败错误。
+func NewBusinessFailureError(message string) *BusinessFailureError {
+	return &BusinessFailureError{Message: message}
+}
+
+// IsBusinessFailure 判断交付失败是否为网关主动映射的业务失败（非线路掐断）。
+func IsBusinessFailure(err error) bool {
+	var target *BusinessFailureError
+	return errors.As(err, &target)
+}
+
 // sseState 观察 Anthropic 消息的协议终态，与 usage 终值独立：收到最终用量不等于
 // 收到 message_stop。只观察、不改写字节，因此原生接口仍能透传正常 SSE。
 // 选号引擎与异步池都通过 UsageCollector 使用它，避免再次出现两种 EOF 判据。

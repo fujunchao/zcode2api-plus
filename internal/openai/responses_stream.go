@@ -362,7 +362,15 @@ func (e *responsesEncoder) onMessageStop() error {
 		e.finished = true
 		response := e.responseEnvelope("failed")
 		response["error"] = map[string]any{"code": "context_length_exceeded", "message": contextWindowExceededMessage()}
-		return e.emit("response.failed", map[string]any{"response": response})
+		// ZCode 4.2.3 的 Responses 流解析读的是 response.incomplete_details.reason；
+		// 只给 error.code 时它会落成通用 error（raw="error"），无法触发自动压缩。
+		// 两个字段都写：error.code 供通用 OpenAI 客户端，incomplete_details.reason
+		// 供 ZCode 的空结果上下文超限识别。
+		response["incomplete_details"] = map[string]any{"reason": "context_length_exceeded"}
+		if err := e.emit("response.failed", map[string]any{"response": response}); err != nil {
+			return err
+		}
+		return gateway.NewBusinessFailureError(contextWindowExceededMessage())
 	}
 	status, _ := responsesCompletion(e.stopReason)
 	for i, b := range e.items {

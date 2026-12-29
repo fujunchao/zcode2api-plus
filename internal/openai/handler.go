@@ -101,7 +101,7 @@ func deliverJSON(w http.ResponseWriter, d gateway.Delivery) error {
 	}
 	if isContextWindowStopReason(payload["stop_reason"]) && !messageHasContent(payload) {
 		writeContextWindowExceeded(w)
-		return nil
+		return gateway.NewBusinessFailureError(contextWindowExceededMessage())
 	}
 	converted := ConvertResponse(payload)
 	if converted == nil {

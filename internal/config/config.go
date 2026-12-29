@@ -649,6 +649,10 @@ var (
 	ZcodeClientVersion = env("ZCODE_CLIENT_VERSION", "4.2.3")
 	// ZcodeEnabledModels 对外公布与管理端展示的启用模型集合（逗号分隔、大小写不敏感）。
 	//
+	// 注意：它只控制 /v1/models 公布、管理端展示与替代建议，**不是请求访问权限**。
+	// 请求是否允许仍由支持清单（AvailableModels）与账号权益决定；直接请求被排除的
+	// 模型仍会进入权益判定并返回确定性 400，而不是被这里直接拒绝。
+	//
 	// 2026-12-29 起 ZCode Start Plan 目录已用 GLM-5.4 / GLM-5.3-Flash 等取代 GLM-5.3，
 	// 生产 70 个 Start Plan 账号的额度快照均不含 GLM-5.3。默认只公布 glm-5.3-flash 与
 	// GLM-5.4，管理端不再渲染 GLM-5.3 的「可能已下架」卡片；支持清单与请求白名单仍保留
@@ -677,7 +681,7 @@ var (
 	UserAgent = env("UPSTREAM_USER_AGENT", "ZCode/"+ZcodeClientVersion)
 
 	// AppVersion 供 /meta 与后台展示；-go 后缀标识运行时版本。
-	AppVersion = "2.15.7-go"
+	AppVersion = "2.15.8-go"
 )
 
 // MaxBodyBytes 全局请求体大小上限（16 MiB）。

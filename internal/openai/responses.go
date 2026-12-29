@@ -444,6 +444,9 @@ func responsesToolResultBlocks(raw any) ([]any, error) {
 		for _, part := range v {
 			p, ok := part.(map[string]any)
 			if !ok {
+				if text, isText := part.(string); isText && text != "" {
+					blocks = append(blocks, map[string]any{"type": "text", "text": text})
+				}
 				continue
 			}
 			switch p["type"] {
@@ -475,6 +478,13 @@ func responsesToolResultBlocks(raw any) ([]any, error) {
 			blocks = append(blocks, map[string]any{"type": "text", "text": ""})
 		}
 		return blocks, nil
+	case map[string]any:
+		// 单对象形态：带 type 的按一个内容块走数组转换（避免 image/file 对象落进 JSON
+		// 兜底把 Base64 送进正文）；没有 type 的普通对象保持旧 JSON 文本兜底。
+		if _, isPart := v["type"]; !isPart {
+			return []any{map[string]any{"type": "text", "text": functionCallOutputText(raw)}}, nil
+		}
+		return responsesToolResultBlocks([]any{v})
 	default:
 		return []any{map[string]any{"type": "text", "text": functionCallOutputText(raw)}}, nil
 	}
@@ -546,7 +556,7 @@ func deliverResponsesJSON(w http.ResponseWriter, d gateway.Delivery, parallelToo
 	}
 	if isContextWindowStopReason(payload["stop_reason"]) && !messageHasContent(payload) {
 		writeContextWindowExceeded(w)
-		return nil
+		return gateway.NewBusinessFailureError(contextWindowExceededMessage())
 	}
 	converted := ConvertResponsesResponse(payload)
 	if converted == nil {

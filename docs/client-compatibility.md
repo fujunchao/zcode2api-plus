@@ -109,6 +109,7 @@ thinking.type=disabled 明确返回 400，建议用 low 降低开销；真正未
 示例包含 GLM-5.4 与 glm-5.3-flash。GLM-5.3 已从 Start Plan 目录移除，2026-12-29 起默认公布集合
 也不再含它；Coding Plan / API Key 部署若仍需使用，请设置
 `ZCODE_ENABLED_MODELS=glm-5.3-flash,GLM-5.3,GLM-5.4`。示例使用独立提供商名，不修改其它代理配置。
+该变量只控制公布/展示，不是请求访问权限；请求是否可用仍由账号权益决定。
 
 关键设置：
 

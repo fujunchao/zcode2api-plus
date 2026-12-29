@@ -121,8 +121,6 @@ func TestEntitledModelsFallsBackToFullList(t *testing.T) {
 		{"空池", nil},
 		{"账号尚无快照", []*model.Account{{}, nil}},
 		{"快照为空表", []*model.Account{{Quota: map[string]map[string]any{}}}},
-		// 唯一持有的模型额度已作废：一个权益都不剩，必须退回完整清单。
-		{"唯一模型已到期", []*model.Account{{Quota: map[string]map[string]any{"套餐": expiredQuota("GLM-5.3", 100, now)}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := EntitledModels(tc.accounts, now)
@@ -133,6 +131,25 @@ func TestEntitledModelsFallsBackToFullList(t *testing.T) {
 			got[0] = "mutated"
 			if PublishedModels()[0] == "mutated" || AvailableModels[0] == "mutated" {
 				t.Fatal("退化结果必须是公布清单的副本")
+			}
+		})
+	}
+
+	// 已有确定快照且公布集合里确实没有可用权益时，必须返回空列表：不能把全部账号
+	// 都不含或已过期的模型继续公布给客户端。
+	for _, tc := range []struct {
+		name     string
+		accounts []*model.Account
+	}{
+		{"仅持有未公布模型", []*model.Account{{Quota: map[string]map[string]any{"套餐": {"model": "GLM-5.3", "remaining": float64(100)}}}}},
+		{"公布模型均已到期", []*model.Account{{Quota: map[string]map[string]any{
+			"套餐-1": expiredQuota("GLM-5.4", 100, now),
+			"套餐-2": expiredQuota("glm-5.3-flash", 100, now),
+		}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EntitledModels(tc.accounts, now); len(got) != 0 {
+				t.Fatalf("已有确定快照且无可用权益时应返回空列表: %v", got)
 			}
 		})
 	}

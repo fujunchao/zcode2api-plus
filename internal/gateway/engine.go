@@ -1115,8 +1115,11 @@ func (e *Engine) finishDelivery(ctx context.Context, reqID string, acc *model.Ac
 		// 被「幽灵最富」黏住；刷新失败仅记 last_error，不影响请求结果。
 		//
 		// 上游 error 事件同样不计：它能完整到达说明线路没有掐断（见 UpstreamErrorEvent）。
+		// 网关主动映射的业务失败（如上下文超限已向客户端发错误事件）也不计：
+		// 它不是线路掐断，但仍按失败记账并保留已完整到达的用量。
 		upstreamEvent := IsUpstreamErrorEvent(err)
-		if !isClientGone(ctx) && !upstreamEvent {
+		businessFailure := IsBusinessFailure(err)
+		if !isClientGone(ctx) && !upstreamEvent && !businessFailure {
 			diag.TruncTotal = RecordUpstreamTruncate(e.Store, acc, e.now(), attemptEgress...)
 			// 同内容重试要能绕开这条线：记下「这份内容 + 这条线路」，
 			// 客户端几秒后的重试会整线避让（见 truncateguard.go）。
@@ -1128,6 +1131,8 @@ func (e *Engine) finishDelivery(ctx context.Context, reqID string, acc *model.Ac
 		label := "流传输中断"
 		if upstreamEvent {
 			label = "上游在流中返回错误事件"
+		} else if businessFailure {
+			label = "业务失败（已向客户端发送错误事件）"
 		}
 		if usage.UsageComplete() {
 			got := e.accumulateUsage(acc, usage)

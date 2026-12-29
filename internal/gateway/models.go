@@ -80,8 +80,10 @@ func ModelEntitlements(accounts []*model.Account, now time.Time) []ModelEntitlem
 // 会刷额度，API Key 账号从不刷：把未知当「不含」会把 API Key 能用的模型从清单里
 // 藏掉（2026-11-24 评审）。已到期（Expired）不收录：那部分配额实际已作废。
 //
-// 一个都没有时退化为完整 PublishedModels：新装、还没刷新过额度快照的部署不能因为
-// 没有快照就拿到空的 /v1/models——那会让客户端直接无法选模型。
+// 过滤结果为空时分两种：没有任何已知快照（新装 / 账号尚未刷新 / 全归档）才退化为
+// 完整 PublishedModels，避免新装部署的 /v1/models 为空；只要池内已有确定快照，
+// 空结果就表示「公布集合里确实没有可用权益」，必须返回空列表，不能把全部账号都已
+// 确定不含或已过期的模型继续公布给客户端。
 func EntitledModels(accounts []*model.Account, now time.Time) []string {
 	published := PublishedModels()
 	enabled := publishedModelSet()
@@ -94,10 +96,13 @@ func EntitledModels(accounts []*model.Account, now time.Time) []string {
 			models = append(models, entitlement.Model)
 		}
 	}
-	if len(models) == 0 {
+	if len(models) > 0 {
+		return models
+	}
+	if SnapshotAccountCount(accounts) == 0 {
 		return append([]string(nil), published...)
 	}
-	return models
+	return []string{}
 }
 
 // SnapshotAccountCount 池内已有额度快照（Quota 非空）且未归档的账号数。

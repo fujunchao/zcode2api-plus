@@ -70,8 +70,8 @@ type sseEncoder struct {
 	toolOrder    []*chatStreamTool
 	unprojected  unprojectedBlocks // 只占位、不投影的块（MCP / 内建服务端工具）
 	finished     bool
-	stopReason   string // message_delta 的原始终止原因（上下文超限需要延迟到 message_stop 决定收尾）
-	contentSeen  bool   // 是否已经输出正文/思考/工具调用
+	stopReason   string         // message_delta 的原始终止原因（上下文超限需要延迟到 message_stop 决定收尾）
+	contentSeen  bool           // 是否已经输出正文/思考/工具调用
 	inputUsage   map[string]any // message_start 的 usage（input 系）
 	outputUsage  map[string]any // message_delta 的 usage（output）
 	includeUsage bool
@@ -325,11 +325,16 @@ func (e *sseEncoder) onMessageStop() error {
 		// 空结果 + 上下文超限：送一个可识别的错误 chunk，而不是 finish_reason=stop
 		// 让客户端把本轮当成正常完成（4.2.3 客户端据此压缩会话后重试）。
 		e.finished = true
-		return e.emit(map[string]any{"error": map[string]any{
+		if err := e.emit(map[string]any{"error": map[string]any{
 			"message": contextWindowExceededMessage(),
 			"type":    "invalid_request_error",
 			"code":    "context_length_exceeded",
-		}})
+		}}); err != nil {
+			return err
+		}
+		// 已向客户端发出错误事件，但请求统计必须按失败记账；使用业务失败类型，
+		// 避免引擎把它计入线路断流/连击，同时保留 usage 累计。
+		return gateway.NewBusinessFailureError(contextWindowExceededMessage())
 	}
 	if isContextWindowStopReason(e.stopReason) {
 		// 已有正文/工具调用：保留已交付内容，只把结束原因从默认的 stop 改成 length。
